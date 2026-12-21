@@ -1,0 +1,12 @@
+# copy to ~/.config/multi-platform-broadcast/recipients
+# name = phone number, email, or imessage group chat id
+# (find group chat ids with: multi-platform-broadcast --chats <name>)
+someone = +15555550123
+group = iMessage;+;chat000000000000000000
+# telegram: phone number and the chat's title
+pal = telegram:+15555550125|Pal
+# wechat: the chat's name as the app shows it
+friend-wechat = wechat:Friend Name
+# whatsapp: the chat's name, optionally with a phone number to open it by
+friend = whatsapp:Friend Name
+friend2 = whatsapp:+15555550124|Friend Two

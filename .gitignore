@@ -1,0 +1,14 @@
+.DS_Store
+# rendered photos and app screenshots are personal
+frame/out/
+screenshots/
+# the app's address for your own mac: copy ios/Config.swift.example here
+ios/multi-platform-broadcast/Config.swift
+# compiled helpers: build with ./build.sh
+frame/travel-log
+channels/wechat-click
+channels/wechat-scroll
+channels/whatsapp-ax
+xcuserdata/
+*.xcuserstate
+DerivedData/

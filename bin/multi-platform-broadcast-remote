@@ -1,0 +1,6 @@
+#!/bin/zsh
+# multi-platform-broadcast-remote pair | devices | revoke <id|all> | serve
+node="$(command -v node)"
+[[ -x "$node" ]] || node="$(print -l $HOME/.nvm/versions/node/*/bin/node(N) | tail -1)"
+[[ -x "$node" ]] || { echo "multi-platform-broadcast-remote: node not found" >&2; exit 1; }
+exec "$node" "${0:A:h:h}/server/server.js" "$@"

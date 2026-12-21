@@ -1,0 +1,20 @@
+#!/bin/zsh
+# wechat-send <chat name> <image file>     (WECHAT_DRY=1 rehearses without sending)
+#
+# HARD RULE: wechat is photos only. this takes exactly one image file and has
+# no way to pass text. it re-checks the file is an image, and sends a copy with
+# a neutral name so nothing about where it came from travels with it.
+setopt extendedglob
+here="${0:A:h}"
+(( $# == 2 )) || { echo "wechat-send: usage: wechat-send <chat name> <image file>" >&2; exit 1; }
+chat="$1"; src="$2"
+[[ -f "$src" ]] || { echo "wechat-send: not a file: $src" >&2; exit 1; }
+mime="$(file -b --mime-type "$src")"
+[[ "$mime" == image/* ]] || { echo "wechat-send: refusing to send anything but an image ($mime)" >&2; exit 1; }
+ext="${${src:e}:l}"; [[ "$ext" == (jpg|jpeg|png|heic|heif|gif|webp|tiff) ]] || ext="${mime#image/}"
+stage="$HOME/Pictures/multi-platform-broadcast/wechat"; mkdir -p "$stage"
+find "$stage" -type f -mtime +7 -delete 2>/dev/null
+copy="$stage/photo-$(date +%Y%m%d-%H%M%S)-$$.$ext"
+cp -f "$src" "$copy" || exit 1
+mode=send; [[ -n "$WECHAT_DRY" ]] && mode=dry
+osascript "$here/wechat.applescript" "$mode" "$chat" "$copy" "$here/wechat-click" "$here/wechat-scroll"

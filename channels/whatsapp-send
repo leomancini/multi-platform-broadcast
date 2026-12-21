@@ -1,0 +1,100 @@
+#!/bin/zsh
+# whatsapp-send <phone or ""> <chat title> <image file>
+#   WHATSAPP_DRY=1   rehearse: everything except the final send, then cancel
+#   WHATSAPP_OPEN=1  only open the chat and check it's the right one
+#
+# sends ONE IMAGE FILE to a whatsapp chat by driving WhatsApp.app. images only:
+# it takes an image file and nothing else, has no way to pass text, and refuses
+# to send if the caption box has anything in it.
+# the chat is opened by phone number if one is given, otherwise by pressing the
+# row with exactly that name in the chat list. nothing is pasted unless the open
+# chat's own label matches <chat title> exactly.
+setopt extendedglob
+here="${0:A:h}"; ax="$here/whatsapp-ax"
+fail() { echo "whatsapp-send: $*" >&2; exit 1; }
+(( $# == 3 )) || fail "usage: whatsapp-send <phone or \"\"> <chat title> <image file>"
+phone="${1//[^0-9]/}"; title="$2"; src="$3"
+[[ -n "$title" ]] || fail "no chat title given. nothing sent."
+[[ -f "$src" ]] || fail "not a file: $src"
+mime="$(file -b --mime-type "$src")"
+[[ "$mime" == image/* ]] || fail "refusing to send anything but an image ($mime)"
+[[ -x "$ax" ]] || fail "helper missing: $ax"
+
+front() { [[ "$(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null)" == WhatsApp ]]; }
+wait_for() {  # wait_for <tries> <command...>: retry every half second
+  local n=$1; shift
+  repeat $n; do "$@" && return 0; sleep 0.5; done
+  return 1
+}
+is_title() { [[ "$("$ax" title)" == "$title" ]]; }
+preview_open() { "$ax" has AXTextArea "Caption text field"; }
+preview_ready() { "$ax" has AXGenericElement "1 media item." && "$ax" has AXButton "Send"; }
+cancel_preview() {
+  "$ax" press AXButton "Cancel"; sleep 0.8
+  "$ax" press AXButton "Discard" && sleep 0.5
+  ! preview_open
+}
+
+pgrep -xq WhatsApp || { open -a WhatsApp; sleep 4; }
+osascript -e 'tell application "WhatsApp" to activate' >/dev/null; sleep 0.5
+"$ax" title >/dev/null || fail "can't read whatsapp's window. nothing sent."
+# a preview left open from earlier would take the paste: don't start on top of one
+preview_open && fail "a photo preview is already open in whatsapp. close it first. nothing sent."
+
+if ! is_title; then
+  if [[ -n "$phone" ]]; then open "whatsapp://send?phone=$phone"
+  else "$ax" row "$title" || fail "no chat named \"$title\" in whatsapp's chat list. nothing sent."; fi
+fi
+wait_for 20 is_title || fail "expected chat \"$title\" but found \"$("$ax" title)\". nothing sent."
+[[ -n "$WHATSAPP_OPEN" ]] && { echo ok; exit 0; }
+
+# no leftover draft may ride along: the message box must be there and empty
+"$ax" has AXTextArea "Compose message" || fail "couldn't find the message box. nothing sent."
+[[ -z "$("$ax" value AXTextArea "Compose message")" ]] || fail "there's an unsent draft in this chat. clear it first. nothing sent."
+
+saved="$(osascript -e 'try' -e 'the clipboard as text' -e 'end try' 2>/dev/null)"
+restore() { [[ -n "$saved" ]] && print -rn -- "$saved" | pbcopy; }
+osascript -e 'on run {p}' -e 'set the clipboard to (POSIX file p)' -e 'end run' "${src:A}" || fail "couldn't put the photo on the clipboard. nothing sent."
+
+# whatsapp sometimes ignores a paste when the message box has only just been
+# given the cursor, so try up to three times. a retry only happens while there
+# is still no preview and the message box is still empty, so nothing doubles up
+paste() {
+  osascript -e 'tell application "WhatsApp" to activate' >/dev/null; sleep 0.4
+  "$ax" focus AXTextArea "Compose message"; sleep 0.5
+  # the paste goes to whichever app is in front and whichever chat is open, so
+  # check both in the same breath as the keystroke
+  is_title || { restore; fail "chat changed before pasting. nothing sent."; }
+  osascript -e 'tell application "System Events"' \
+    -e 'if (name of first process whose frontmost is true) is not "WhatsApp" then error "not in front"' \
+    -e 'keystroke "v" using command down' -e 'end tell' >/dev/null 2>&1 \
+    || { restore; fail "whatsapp isn't the app in front (is the screen locked?). nothing sent."; }
+}
+pasted=""
+repeat 3; do
+  paste
+  if wait_for 8 preview_ready; then pasted=1; break; fi
+  preview_open && break
+  [[ -z "$("$ax" value AXTextArea "Compose message")" ]] || { restore; fail "something landed in the message box instead of a photo. clear it in the app. nothing sent."; }
+done
+if [[ -z "$pasted" ]] && ! wait_for 8 preview_ready; then
+  preview_open && cancel_preview
+  restore; fail "the photo preview didn't appear. nothing sent."
+fi
+# for a moment after it opens, the caption box reports its placeholder as its
+# text; let it settle, then it must read empty
+caption_empty() { [[ -z "$("$ax" value AXTextArea "Caption text field")" ]]; }
+sleep 1
+if ! wait_for 4 caption_empty; then
+  cancel_preview; restore; fail "the photo preview has caption text in it. nothing sent."
+fi
+
+if [[ -n "$WHATSAPP_DRY" ]]; then
+  cancel_preview || { restore; fail "rehearsal left the photo preview open. cancel it in the app."; }
+else
+  "$ax" press AXButton "Send" || { cancel_preview; restore; fail "couldn't press send. nothing sent."; }
+  not_open() { ! preview_open; }
+  wait_for 20 not_open || { restore; fail "pressed send but the preview is still open. check the app."; }
+fi
+restore
+echo ok

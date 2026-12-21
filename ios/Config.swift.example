@@ -1,0 +1,6 @@
+import Foundation
+
+enum Config {
+    /// the receiver on the mac, reachable only over tailscale
+    static let baseURL = URL(string: "http://your-mac.your-tailnet.ts.net:8787")!
+}

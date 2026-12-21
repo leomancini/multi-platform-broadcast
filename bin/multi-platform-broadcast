@@ -1,0 +1,186 @@
+#!/bin/zsh
+# multi-platform-broadcast — send images from this mac over imessage (Messages.app), telegram
+# (Telegram.app), wechat (WeChat.app) or whatsapp (WhatsApp.app). images only: it cannot send text.
+#
+#   multi-platform-broadcast <recipient> <image>...   send images
+#   multi-platform-broadcast -n ...                   dry run: show what would be sent
+#   multi-platform-broadcast --rehearse ...           telegram/wechat/whatsapp: do every step except the final send
+#   multi-platform-broadcast --list                   list saved recipients
+#   multi-platform-broadcast --chats <name>           find imessage group chat ids by name
+#
+# <recipient> is a name from ~/.config/multi-platform-broadcast/recipients, a phone number,
+# an email address, or an imessage group chat id. saved names can also point at
+# telegram (telegram:<phone>|<chat title>), wechat (wechat:<chat name>) or
+# whatsapp (whatsapp:<chat name>, or whatsapp:<phone>|<chat name>).
+#
+# every photo goes out in the "Leo's Travel Log" frame: the photo as a rounded
+# rectangle on black, with the title and the date and time above it and the
+# place and weather below, taken from the photo's own exif data
+# (see ~/Developer/multi-platform-broadcast/frame/travel-log.swift).
+
+setopt extendedglob
+
+SCRIPT="${0:A}"
+RECIPIENTS="$HOME/.config/multi-platform-broadcast/recipients"
+CHANNELS="$HOME/Developer/multi-platform-broadcast/channels"
+FRAME="$HOME/Developer/multi-platform-broadcast/frame/travel-log"
+STAGE="$HOME/Pictures/multi-platform-broadcast"
+
+usage() { sed -n '2,17p' "$SCRIPT" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+die() { echo "multi-platform-broadcast: $*" >&2; exit 1; }
+
+zparseopts -D -E -F -- n=dry -dry-run=dry -rehearse=rehearse m:=msg -list=list -chats:=chats h=help -help=help || usage
+(( $#help )) && usage
+
+if (( $#list )); then
+  grep -v '^[[:space:]]*\(#\|$\)' "$RECIPIENTS" 2>/dev/null
+  exit 0
+fi
+
+if (( $#chats )); then
+  sqlite3 -separator '  ' "$HOME/Library/Messages/chat.db" \
+    "select c.guid, c.display_name,
+            (select count(*) from chat_message_join j where j.chat_id=c.ROWID) || ' msgs',
+            'last ' || coalesce((select date(max(m.date)/1000000000+978307200,'unixepoch','localtime')
+               from chat_message_join j join message m on m.ROWID=j.message_id where j.chat_id=c.ROWID),'never')
+     from chat c where c.guid like '%;+;%' and c.display_name like '%' || replace('${chats[2]//\'/\'\'}','%','') || '%'
+     order by (select max(m.date) from chat_message_join j join message m on m.ROWID=j.message_id where j.chat_id=c.ROWID) desc" || die "couldn't read the messages database (terminal needs full disk access)"
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# HARD RULE (leo, 2026-12-20): images only, on every channel. this script has
+# no way to send text: there is no text option, and every sender below takes
+# an image file and nothing else. do not add a text mode.
+# ---------------------------------------------------------------------------
+(( $#msg )) && die "images only: multi-platform-broadcast can't send text. nothing was sent."
+
+(( $# >= 1 )) || usage
+who="$1"; shift
+(( $# > 0 )) || die "nothing to send: give one or more image files"
+
+# --- resolve recipient ---
+target=""
+if [[ -f "$RECIPIENTS" ]]; then
+  while IFS= read -r line; do
+    [[ "$line" == \#* || "$line" != *=* ]] && continue
+    name="${${line%%=*}//[[:space:]]/}"
+    if [[ "${name:l}" == "${who:l}" ]]; then
+      target="${${line#*=}##[[:space:]]#}"; target="${target%%[[:space:]]#}"
+      break
+    fi
+  done < "$RECIPIENTS"
+fi
+if [[ -z "$target" ]]; then
+  digits="${who//[^0-9]/}"
+  if [[ "$who" == *";+;"* || "$who" == *@*.* ]]; then
+    target="$who"
+  elif [[ "$who" == [0-9+\(]* && "$who" != *[a-zA-Z]* && ${#digits} -ge 10 ]]; then
+    if [[ "$who" == +* ]]; then target="+$digits"
+    elif (( ${#digits} == 10 )); then target="+1$digits"
+    else target="+$digits"; fi
+  else
+    die "unknown recipient '$who'. saved names: $(grep -v '^[[:space:]]*\(#\|$\)' "$RECIPIENTS" 2>/dev/null | sed 's/[[:space:]]*=.*//' | paste -sd' ' -)"
+  fi
+fi
+if [[ "$target" == telegram:* ]]; then
+  kind=telegram
+  spec="${target#telegram:}"
+  tg_phone="${${spec%%|*}//[^0-9]/}"
+  tg_title="${spec#*|}"
+  [[ -n "$tg_phone" && "$spec" == *"|"* && -n "$tg_title" ]] || die "bad telegram recipient '$who': want telegram:<phone>|<chat title>"
+elif [[ "$target" == wechat:* ]]; then
+  kind=wechat
+  wc_chat="${target#wechat:}"
+  [[ -n "$wc_chat" ]] || die "bad wechat recipient '$who': want wechat:<chat name>"
+elif [[ "$target" == whatsapp:* ]]; then
+  kind=whatsapp
+  spec="${target#whatsapp:}"
+  if [[ "$spec" == *"|"* ]]; then wa_phone="${${spec%%|*}//[^0-9]/}"; wa_title="${spec#*|}"
+  else wa_phone=""; wa_title="$spec"; fi
+  [[ -n "$wa_title" ]] || die "bad whatsapp recipient '$who': want whatsapp:<chat name> or whatsapp:<phone>|<chat name>"
+elif [[ "$target" == *";+;"* ]]; then kind=chat
+else kind=person; fi
+(( $#rehearse )) && [[ "$kind" != telegram && "$kind" != wechat && "$kind" != whatsapp ]] && die "--rehearse only applies to telegram, wechat and whatsapp recipients"
+
+# --- check images ---
+for f in "$@"; do
+  [[ -f "$f" ]] || die "not a file: $f"
+  [[ "$(file -b --mime-type "$f")" == image/* ]] || die "not an image: $f"
+done
+
+if (( $#dry )); then
+  echo "to: $who ($kind $target)"
+  for f in "$@"; do echo "image: ${f:A}"; done
+  echo "frame: Leo's Travel Log"
+  exit 0
+fi
+
+screen_locked() {
+  ioreg -n Root -d1 -a 2>/dev/null | plutil -extract IOConsoleUsers xml1 -o - - 2>/dev/null | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'
+}
+
+send() {  # send <image file>
+  if [[ "$kind" == wechat ]]; then
+    [[ -x "$CHANNELS/wechat-send" ]] || { echo "multi-platform-broadcast: wechat sending isn't set up yet. nothing sent." >&2; return 1; }
+    screen_locked && { echo "multi-platform-broadcast: the mac's screen is locked, so wechat can't be driven. nothing sent." >&2; return 1; }
+    if (( $#rehearse )); then WECHAT_DRY=1 "$CHANNELS/wechat-send" "$wc_chat" "$1" >/dev/null
+    else "$CHANNELS/wechat-send" "$wc_chat" "$1" >/dev/null; fi
+    return
+  fi
+  if [[ "$kind" == whatsapp ]]; then
+    [[ -x "$CHANNELS/whatsapp-send" ]] || { echo "multi-platform-broadcast: whatsapp sending isn't set up yet. nothing sent." >&2; return 1; }
+    screen_locked && { echo "multi-platform-broadcast: the mac's screen is locked, so whatsapp can't be driven. nothing sent." >&2; return 1; }
+    if (( $#rehearse )); then WHATSAPP_DRY=1 "$CHANNELS/whatsapp-send" "$wa_phone" "$wa_title" "$1" >/dev/null
+    else "$CHANNELS/whatsapp-send" "$wa_phone" "$wa_title" "$1" >/dev/null; fi
+    return
+  fi
+  if [[ "$kind" == telegram ]]; then
+    # telegram has no scripting interface, so this drives the app's window:
+    # it needs the mac unlocked, and takes over the keyboard for a few seconds
+    screen_locked && { echo "multi-platform-broadcast: the mac's screen is locked, so telegram can't be driven. nothing sent." >&2; return 1; }
+    local how=send; (( $#rehearse )) && how=dry
+    osascript "$CHANNELS/telegram.applescript" "$how" "$tg_phone" "$tg_title" "$1" >/dev/null
+    return
+  fi
+  osascript - "$1" "$kind" "$target" <<'OSA'
+on run {imagePath, kind, target}
+  -- only ever a file. the file reference must be built outside the tell
+  -- block, or Messages sends an empty message
+  set imageFile to POSIX file imagePath
+  tell application "Messages"
+    if kind is "chat" then
+      send imageFile to chat id target
+    else
+      set svc to 1st account whose service type = iMessage
+      send imageFile to participant target of svc
+    end if
+  end tell
+end run
+OSA
+}
+
+if (( $# > 0 )); then
+  # Messages can't read attachments from arbitrary folders (the send fails
+  # silently), so stage copies in ~/Pictures; old copies are cleared after a week
+  mkdir -p "$STAGE"
+  find "$STAGE" -type f -mtime +7 -delete 2>/dev/null
+  find "$STAGE" -mindepth 1 -type d -empty -delete 2>/dev/null
+  run="$STAGE/$(date +%Y%m%d-%H%M%S)-$$"
+  mkdir -p "$run"
+  for f in "$@"; do
+    # every photo, on every channel, gets the travel log frame. the frame tool
+    # writes a new jpeg; its wording comes only from the fixed title and the
+    # photo's exif data (date, place, weather), never from the caller
+    out="$run/${f:t:r}.jpg"
+    # messages shows photos in a bubble no taller than 3:4 and crops anything
+    # taller, which would cut the text off, so for imessage the frame is held
+    # to 3:4 (cropping the photo itself if need be). messages also hides the
+    # bottom 7pt of the photo (2.08% of its height), so that much spare black
+    # is left under the bottom line of text
+    shape=(); [[ $kind == person || $kind == chat ]] && shape=(both 1.3333 0.0208)
+    "$FRAME" "$f" "$out" $shape 2>/dev/null || die "couldn't frame $f. nothing more sent."
+    send "$out" || die "failed to send $f"
+    echo "${rehearse:+rehearsed, not }sent ${f:t} to $who"
+  done
+fi
