@@ -296,6 +296,13 @@ struct CameraPreview: UIViewRepresentable {
                 CATransaction.setAnimationDuration(covered ? 0.12 : 0.25)
                 video.opacity = covered ? 0 : 1
                 CATransaction.commit()
+                // over black the blended hairline disappears, so while the picture is away it is
+                // drawn plainly, as a dim white ring that keeps the photo's outline on screen
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                edge.compositingFilter = covered ? nil : "overlayBlendMode"
+                edge.strokeColor = UIColor.white.withAlphaComponent(covered ? 0.22 : FrameMetrics.hairlineStrength).cgColor
+                CATransaction.commit()
             }
         }
         var frozen = false { didSet { if frozen != oldValue { video.connection?.isEnabled = !frozen } } }
