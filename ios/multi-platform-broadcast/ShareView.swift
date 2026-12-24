@@ -27,7 +27,7 @@ struct ShareView: View {
     let onClose: (String?) -> Void
 
     @State private var recipients: [String] = UserDefaults.standard.stringArray(forKey: "recipients") ?? []
-    @State private var selected: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "recipients") ?? []).subtracting(String.testingRecipients)
+    @State private var selected: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "recipients") ?? []).subtracting(String.untickedRecipients)
     @State private var choseEveryone = true    // until someone is unchecked, new names join the selection
     @State private var page: UUID?
     @State private var choosing = false
@@ -241,8 +241,8 @@ struct ShareView: View {
         guard let names = try? await API.recipients() else { return }
         recipients = names
         // everyone means everyone real: the testing targets only go in when they are ticked
-        let testing = String.testingRecipients
-        selected = choseEveryone ? Set(names).subtracting(testing).union(selected.intersection(testing).intersection(names)) : selected.intersection(names)
+        let unticked = String.untickedRecipients
+        selected = choseEveryone ? Set(names).subtracting(unticked).union(selected.intersection(unticked).intersection(names)) : selected.intersection(names)
     }
 
     /// puts each photo in the photo library twice: as taken (unless it came from the library and is

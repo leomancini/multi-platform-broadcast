@@ -61,6 +61,7 @@ const loadDevices = () => readJSON(DEVICES, []);
 // how the phone app lists the saved names, from an optional file beside the recipients file:
 //   fcc = FCC               shown under that name instead of the short one
 //   me-whatsapp = testing   listed in a "Testing" group at the bottom, and not selected to begin with
+//   someone = off           listed as usual, but not selected to begin with
 const APP_NAMES = path.join(HOME, '.config', 'multi-platform-broadcast', 'app-names');
 const APPS = { imessage: 'iMessage', telegram: 'Telegram', wechat: 'WeChat', whatsapp: 'WhatsApp' };
 function appNames() {
@@ -88,10 +89,12 @@ function recipients() {
     // app-names file; for a testing target, the app it tests; a wechat chat's own name, as wechat
     // shows it; or the short name without the app's name on the end (alvin-whatsapp is Alvin)
     const testing = (shown[name] || '').toLowerCase() === 'testing';
+    const off = (shown[name] || '').toLowerCase() === 'off';
+    if (off) delete shown[name];   // a mark, not a name to list it under
     const plain = name.endsWith(`-${kind}`) ? name.slice(0, -kind.length - 1) : '';
     const label = testing ? APPS[kind]
       : shown[name] || (kind === 'wechat' ? target.slice('wechat:'.length).trim().slice(0, 60) : plain && plain[0].toUpperCase() + plain.slice(1));
-    if (/^[a-z0-9][a-z0-9 _-]{0,40}$/.test(name)) list.push({ name, kind, label, testing, photoOnly: true });   // everything is images only
+    if (/^[a-z0-9][a-z0-9 _-]{0,40}$/.test(name)) list.push({ name, kind, label, testing, off, photoOnly: true });   // everything is images only
   }
   return list;
 }
@@ -100,6 +103,7 @@ const photoOnlyNames = () => recipients().filter((r) => r.photoOnly).map((r) => 
 // which app each name goes out over (imessage, telegram, wechat or whatsapp); the app groups its list by this
 const recipientKinds = () => Object.fromEntries(recipients().map((r) => [r.name, r.kind]));
 const recipientLabels = () => Object.fromEntries(recipients().filter((r) => r.label).map((r) => [r.name, r.label]));
+const offNames = () => recipients().filter((r) => r.off).map((r) => r.name);
 const testingNames = () => recipients().filter((r) => r.testing).map((r) => r.name);
 const imessageNames = () => recipients().filter((r) => r.kind === 'imessage').map((r) => r.name);   // the app marks these
 
@@ -226,7 +230,7 @@ async function handlePair(req, res) {
   devices.push({ id, name, publicKey, paired: new Date().toISOString() });
   writeJSON(DEVICES, devices);
   log(`paired device ${id} (${name})`);
-  reply(res, 200, { device: id, recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds(), labels: recipientLabels(), testing: testingNames() });
+  reply(res, 200, { device: id, recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds(), labels: recipientLabels(), testing: testingNames(), off: offNames() });
 }
 
 // verifies the signature from the headers alone, before any body is read
@@ -390,7 +394,7 @@ function serve() {
 
       const auth = authenticate(req, urlPath);
       if (!auth) { log(`rejected unsigned/invalid ${req.method} ${urlPath}`); return deny(req, res); }
-      if (urlPath === '/recipients') { req.resume(); return reply(res, 200, { recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds(), labels: recipientLabels(), testing: testingNames() }); }
+      if (urlPath === '/recipients') { req.resume(); return reply(res, 200, { recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds(), labels: recipientLabels(), testing: testingNames(), off: offNames() }); }
       if (urlPath === '/stage') {
         if (!allow('previews', 30, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
         return handleStage(req, res, auth);
