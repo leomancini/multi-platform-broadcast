@@ -37,8 +37,10 @@ struct CameraView: View {
                 cameraScreen
             }
         }
+        // the keyboard comes up over the screen; nothing moves or shrinks to make room for it
+        .ignoresSafeArea(.keyboard)
         .preferredColorScheme(.dark)
-        .alert("Title", isPresented: $editingTitle) {
+        .alert("Label", isPresented: $editingTitle) {
             TextField(TravelLog.usualTitle, text: $typedTitle)
                 .textInputAutocapitalization(.words)
             Button("Save") {
@@ -46,8 +48,6 @@ struct CameraView: View {
                 savedTitle = String(typedTitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(TravelLog.titleLimit))
             }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Shown at the top of every photo you send. Up to \(TravelLog.titleLimit) characters.")
         }
         .onChange(of: drafts == nil) { _, showingCamera in
             if showingCamera { camera.start() } else { camera.stop() }

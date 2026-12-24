@@ -17,12 +17,12 @@ struct FrameCaption: Equatable {
     }
 }
 
-/// the phone's own copy of what `frame/travel-log.swift` does on the mac, so the camera can show
-/// the frame before a photo is taken. the mac still draws the photo that is sent; this has to
-/// word and lay things out the same way, so keep the two in step.
+/// the travel log frame, as the phone draws it: around the live camera, on the send screen, and
+/// as the picture that is sent. `frame/travel-log.swift` on the mac draws the same frame for
+/// photos sent from its command line; the two are separate, so a change to the look belongs in both.
 enum TravelLog {
     static let usualTitle = "Leo\u{2019}s Travel Log"
-    /// the longest title the mac will draw
+    /// the longest title allowed
     static let titleLimit = 30
     /// the frame's title: the usual one until it is changed on the camera screen, then that, kept across launches
     static var title: String {
@@ -179,8 +179,7 @@ struct FrameMetrics {
         // a line of text with room around it: 4.407 and 4.4 text sizes tall
         topBand = s * (1.5 + 1.55 + 0.65 + 0.707)
         bottomBand = rows.count > 1 ? s * (1.5 + 1.55 + 0.85 + 0.5) : pad
-        // the photo is always exactly square: the mac crops every photo it sends to the middle square,
-        // on every channel, so this is the crop that is sent
+        // the photo is always exactly square: the middle square of what the camera took
         photoHeight = photoWidth
     }
 

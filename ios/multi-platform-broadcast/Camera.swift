@@ -76,6 +76,8 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
         if session.canAddOutput(output) {
             session.addOutput(output)
             output.maxPhotoQualityPrioritization = .quality
+            // the photo is the frame from the moment the shutter was pressed, not one a beat later
+            if output.isZeroShutterLagSupported { output.isZeroShutterLagEnabled = true }
         }
         use(position)
         session.commitConfiguration()
@@ -118,6 +120,11 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
             // however the phone is turned, so what is sent is what was framed. the sensor's own picture
             // is landscape, and portrait is a quarter turn from it
             if connection.isVideoRotationAngleSupported(Self.portrait) { connection.videoRotationAngle = Self.portrait }
+            // the front camera's viewfinder is a mirror image, so its photo is flipped to match what was seen
+            if connection.isVideoMirroringSupported {
+                connection.automaticallyAdjustsVideoMirroring = false
+                connection.isVideoMirrored = self.position == .front
+            }
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
             settings.photoQualityPrioritization = .balanced
             self.output.capturePhoto(with: settings, delegate: self)

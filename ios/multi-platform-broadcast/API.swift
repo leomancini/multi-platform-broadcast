@@ -49,10 +49,11 @@ struct API {
     private struct PairRequest: Encodable { let code: String; let publicKey: String; let name: String }
     private struct PairResponse: Decodable { let device: String; let recipients: [String]; let photoOnly: [String]?; let imessage: [String]? }
     private struct RecipientsResponse: Decodable { let recipients: [String]; let photoOnly: [String]?; let imessage: [String]? }
-    // images only, no text field. a photo goes either as its file or as the id the mac gave it at preview time
-    private struct SendRequest: Encodable { let to: String; let images: [OutgoingImage]; let photos: [String]; let title: String }
-    private struct PreviewRequest: Encodable { let image: OutgoingImage; let title: String }
-    private struct PreviewResponse: Decodable { let photo: String; let preview: String }
+    // images only, no text field. a photo goes either as its file or as the id the mac gave it when
+    // it was staged. `framed` tells the mac the phone has drawn the frame already
+    private struct SendRequest: Encodable { let to: String; let images: [OutgoingImage]; let photos: [String]; let framed: Bool }
+    private struct StageRequest: Encodable { let image: OutgoingImage }
+    private struct StageResponse: Decodable { let photo: String }
 
     /// the receiver's address. the simulator can be pointed at a test receiver with `-baseURL <url>`
     static var baseURL: URL {
@@ -83,27 +84,24 @@ struct API {
         return response.recipients
     }
 
-    /// uploads one photo. the mac keeps it for the sends that follow and answers with the
-    /// travel log frame it will go out in
-    static func preview(_ image: OutgoingImage, title: String) async throws -> (photo: String, framed: UIImage, file: Data) {
-        let body = try JSONEncoder().encode(PreviewRequest(image: image, title: title))
-        let data = try await signed("POST", "/preview", body: body)
-        let response = try JSONDecoder().decode(PreviewResponse.self, from: data)
-        guard let jpeg = Data(base64Encoded: response.preview), let framed = UIImage(data: jpeg) else { throw APIError.message("Bad preview") }
-        return (response.photo, framed, jpeg)
+    /// uploads one framed photo ahead of time. the mac keeps it for the sends that follow and
+    /// answers with its id for it
+    static func stage(_ image: OutgoingImage) async throws -> String {
+        let data = try await signed("POST", "/stage", body: try JSONEncoder().encode(StageRequest(image: image)))
+        return try JSONDecoder().decode(StageResponse.self, from: data).photo
     }
 
-    /// sends one photo to one recipient: by its id if the mac already has it, uploading it otherwise
-    static func send(to: String, image: OutgoingImage, staged: String?, title: String) async throws {
+    /// sends one framed photo to one recipient: by its id if the mac already has it, uploading it otherwise
+    static func send(to: String, framed image: OutgoingImage, staged: String?) async throws {
         if let staged {
             do {
-                _ = try await signed("POST", "/send", body: try JSONEncoder().encode(SendRequest(to: to, images: [], photos: [staged], title: title)))
+                _ = try await signed("POST", "/send", body: try JSONEncoder().encode(SendRequest(to: to, images: [], photos: [staged], framed: true)))
                 return
             } catch APIError.message(let reason) where reason == "photo expired" {
                 // the mac cleared it (they last an hour): fall through and upload it again
             }
         }
-        _ = try await signed("POST", "/send", body: try JSONEncoder().encode(SendRequest(to: to, images: [image], photos: [], title: title)))
+        _ = try await signed("POST", "/send", body: try JSONEncoder().encode(SendRequest(to: to, images: [image], photos: [], framed: true)))
     }
 
     private static func signed(_ method: String, _ path: String, body: Data?) async throws -> Data {

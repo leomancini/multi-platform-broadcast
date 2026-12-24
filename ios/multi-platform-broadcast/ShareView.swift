@@ -1,21 +1,20 @@
 import Photos
 import SwiftUI
 
-/// a photo on its way out: the file to send, and what is known about it so far
+/// a photo on its way out: the file as taken, and the framed picture made from it
 struct DraftPhoto: Identifiable {
     let id = UUID()
-    let plain: UIImage            // the photo as taken
-    let caption: FrameCaption     // the frame's words, as far as the phone can tell them
-    let payload: OutgoingImage
+    let plain: UIImage            // the photo as taken, for the screen
+    var caption: FrameCaption     // the frame's words
+    let payload: OutgoingImage    // the file as taken
     let fromCamera: Bool          // taken just now, so not in the photo library yet
-    var framed: UIImage?          // the travel log frame, as the mac drew it
-    var framedFile: Data?         // and the mac's jpeg of it, at full size
-    var staged: String?           // the mac's id for the uploaded file
+    var framedFile: Data?         // the framed photo that is sent: a jpeg drawn here on the phone
+    var staged: String?           // the mac's id for it, once uploaded
 }
 
-/// shows the photo in its travel log frame, who it will go to, and the send button. the frame
-/// is drawn on the phone straight away, as the camera showed it, and gives way to the mac's own
-/// drawing of it when that arrives.
+/// shows the photo in its travel log frame, who it will go to, and the send button. the phone
+/// draws the frame, both on screen and as the picture that is sent, so what is shown is what
+/// goes out; the mac only delivers it.
 /// everyone is selected to begin with; the line under the button opens the list to uncheck people.
 struct ShareView: View {
     @State var photos: [DraftPhoto]
@@ -32,6 +31,8 @@ struct ShareView: View {
     @State private var failure: String?
     @State private var saved = false           // the photos go into the library once, however many tries sending takes
     @State private var unsaved = false
+    @State private var arrived = false          // the shutter's disc has grown into the send button
+    @State private var preparing: Task<Void, Never>?   // drawing and uploading the framed photos ahead of the send
 
     var body: some View {
         // the frame stays where the camera had it: as wide as the screen and centred in the height
@@ -79,16 +80,21 @@ struct ShareView: View {
                     Button {
                         Task { await share() }
                     } label: {
-                        Group {
-                            if sending {
-                                ProgressView().tint(.black)
-                            } else {
-                                Image(systemName: failure == nil ? "paperplane.fill" : "arrow.clockwise").font(.title.weight(.semibold))
+                        // it starts as the shutter was, a disc inside a ring, and the disc grows to fill the ring
+                        ZStack {
+                            Circle().strokeBorder(.white, lineWidth: 4).frame(width: 74, height: 74)
+                            Circle().fill(.white).frame(width: 60, height: 60).scaleEffect(arrived ? 74.0 / 60.0 : 1)
+                            Group {
+                                if sending {
+                                    ProgressView().tint(.black)
+                                } else {
+                                    Image(systemName: failure == nil ? "paperplane.fill" : "arrow.clockwise").font(.title.weight(.semibold))
+                                }
                             }
+                            .foregroundStyle(.black)
+                            .opacity(arrived ? 1 : 0)
                         }
-                        .foregroundStyle(.black)
-                        .frame(width: 74, height: 74)
-                        .background(.white.opacity(sending || chosen.isEmpty ? 0.35 : 1), in: Circle())
+                        .opacity(sending || chosen.isEmpty ? 0.35 : 1)
                         .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
@@ -132,9 +138,11 @@ struct ShareView: View {
         }
         .task {
             page = photos.first?.id
-            async let names: Void = refreshRecipients()
-            await loadPreviews()
-            await names
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) { arrived = true }
+            let work = Task { await prepare() }
+            preparing = work
+            await refreshRecipients()
+            await work.value
             #if DEBUG && targetEnvironment(simulator)
             // simulator testing only: `-demoStep sheet` opens the list, `-demoStep share` shares, `-demoSkip a,b` unchecks names first
             if let skip = UserDefaults.standard.string(forKey: "demoSkip") {
@@ -162,48 +170,38 @@ struct ShareView: View {
         return "To \(names[0]), \(names[1]) and \(names.count - 2) more"
     }
 
-    /// the mac's drawing of the frame, when it should replace the phone's own on screen. the two
-    /// match, and swapping one for the other made the photo flash, so the phone's stays up; the
-    /// mac's is only shown when the phone's is missing the place or the weather, which the mac
-    /// may have found
-    private func macDrawing(_ photo: DraftPhoto) -> UIImage? {
-        photo.caption.place == nil || photo.caption.weather == nil ? photo.framed : nil
-    }
-
     /// how big a photo's frame is drawn: as wide as the screen, narrower only if it would be too tall
     private func frameSize(_ photo: DraftPhoto, in room: CGSize) -> CGSize {
-        if let framed = macDrawing(photo) {
-            let width = min(room.width, (room.height * framed.size.width / framed.size.height).rounded(.down))
-            return CGSize(width: width, height: width * framed.size.height / framed.size.width)
-        }
         let metrics = FrameMetrics.fitting(room, rows: photo.caption.rows)
         return CGSize(width: metrics.width, height: metrics.height)
     }
 
-    /// the phone's own drawing of the frame until the mac's arrives, then the mac's
-    @ViewBuilder private func preview(_ photo: DraftPhoto, in room: CGSize) -> some View {
-        if let framed = macDrawing(photo) {
-            let size = frameSize(photo, in: room)
-            Image(uiImage: framed).resizable().frame(width: size.width, height: size.height)
-        } else {
-            let rows = photo.caption.rows
-            TravelLogFrame(metrics: .fitting(room, rows: rows), rows: rows) {
-                Image(uiImage: photo.plain).resizable().scaledToFill()
-            }
+    private func preview(_ photo: DraftPhoto, in room: CGSize) -> some View {
+        let rows = photo.caption.rows
+        return TravelLogFrame(metrics: .fitting(room, rows: rows), rows: rows) {
+            Image(uiImage: photo.plain).resizable().scaledToFill()
         }
     }
 
-    private func loadPreviews() async {
-        #if DEBUG && targetEnvironment(simulator)
-        if UserDefaults.standard.bool(forKey: "demoLocal") { return }   // keep the phone's own drawing on screen
-        #endif
-        for photo in photos where photo.framed == nil {
-            let result = try? await API.preview(photo.payload, title: photo.caption.title)
+    /// gets each photo ready while the screen is being looked at: fills in a place or weather the
+    /// camera hadn't found yet, draws the framed picture, and uploads it so sending is quick
+    private func prepare() async {
+        for photo in photos where photo.framedFile == nil {
+            var caption = photo.caption
+            if caption.place == nil || caption.weather == nil, let original = Data(base64Encoded: photo.payload.data) {
+                let found = await TravelLog.caption(of: original)
+                caption.place = caption.place ?? found.place
+                caption.weather = caption.weather ?? found.weather
+                caption.when = caption.when ?? found.when
+            }
             guard let index = photos.firstIndex(where: { $0.id == photo.id }) else { continue }
-            if let result {
-                photos[index].framed = result.framed
-                photos[index].framedFile = result.file
-                photos[index].staged = result.photo
+            photos[index].caption = caption
+            photos[index].framedFile = drawnFrame(photos[index])
+            #if DEBUG && targetEnvironment(simulator)
+            if UserDefaults.standard.bool(forKey: "demoLocal") { continue }   // don't upload
+            #endif
+            if let file = photos[index].framedFile, let id = try? await API.stage(OutgoingImage(ext: "jpg", data: file.base64EncodedString())) {
+                if let again = photos.firstIndex(where: { $0.id == photo.id }) { photos[again].staged = id }
             }
         }
     }
@@ -220,7 +218,7 @@ struct ShareView: View {
         var files: [Data] = []
         for photo in photos {
             if photo.fromCamera, let original = Data(base64Encoded: photo.payload.data) { files.append(original) }
-            if let framed = photo.framedFile ?? drawnFrame(photo) { files.append(framed) }
+            if let framed = photo.framedFile { files.append(framed) }
         }
         guard !files.isEmpty else { return true }
         let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
@@ -235,15 +233,33 @@ struct ShareView: View {
         }
     }
 
-    /// the phone's own drawing of the frame as a jpeg, for when the mac's never arrived
+    /// the framed photo as a jpeg, 2400 pixels wide: the same view the screen shows, drawn larger,
+    /// around the middle square of the photo at full quality
     @MainActor private func drawnFrame(_ photo: DraftPhoto) -> Data? {
         let rows = photo.caption.rows
-        let metrics = FrameMetrics(width: 400, rows: rows)
+        let metrics = FrameMetrics(width: 600, rows: rows)
+        let scale: CGFloat = 4
+        let full = photo.fromCamera ? photo.plain : (Data(base64Encoded: photo.payload.data).flatMap(UIImage.init(data:)) ?? photo.plain)
+        let square = Self.middleSquare(of: full, pixels: (metrics.photoWidth * scale).rounded())
         let renderer = ImageRenderer(content: TravelLogFrame(metrics: metrics, rows: rows) {
-            Image(uiImage: photo.plain).resizable().scaledToFill()
+            Image(uiImage: square).resizable().scaledToFill()
         })
-        renderer.scale = 4
-        return renderer.uiImage?.jpegData(compressionQuality: 0.9)
+        renderer.scale = scale
+        renderer.isOpaque = true
+        return renderer.uiImage?.jpegData(compressionQuality: 0.92)
+    }
+
+    /// the middle square of a photo, upright, scaled to that many pixels a side
+    private static func middleSquare(of image: UIImage, pixels: CGFloat) -> UIImage {
+        let side = min(image.size.width, image.size.height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: pixels, height: pixels), format: format).image { _ in
+            let fit = pixels / side
+            image.draw(in: CGRect(x: (side - image.size.width) / 2 * fit, y: (side - image.size.height) / 2 * fit,
+                                  width: image.size.width * fit, height: image.size.height * fit))
+        }
     }
 
     /// sends every photo to each selected recipient, and to no one else. if some fail, they stay
@@ -254,6 +270,8 @@ struct ShareView: View {
         let everyone = targets.count == recipients.count
         sending = true
         failure = nil
+        progress = "Getting ready"
+        await preparing?.value
         if !saved {
             saved = true
             progress = "Saving to Photos"
@@ -265,7 +283,8 @@ struct ShareView: View {
             progress = targets.count == 1 ? "Sending to \(name)" : "Sending to \(name) · \(index + 1) of \(targets.count)"
             do {
                 for photo in photos {
-                    try await API.send(to: name, image: photo.payload, staged: photo.staged, title: photo.caption.title)
+                    guard let file = photo.framedFile else { throw APIError.message("Couldn't draw the frame") }
+                    try await API.send(to: name, framed: OutgoingImage(ext: "jpg", data: file.base64EncodedString()), staged: photo.staged)
                 }
             } catch {
                 failed.append(name)

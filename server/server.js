@@ -271,6 +271,25 @@ async function handlePreview(req, res, auth) {
   });
 }
 
+// takes one photo the phone has already framed and keeps it for the sends that follow, so
+// sharing it with several recipients uploads it once
+async function handleStage(req, res, auth) {
+  let body;
+  try { body = await readBody(req, MAX_BODY); } catch { return reply(res, 413, { error: 'too large' }); }
+  if (crypto.createHash('sha256').update(body).digest('hex') !== auth.sig.bodyHash) return reply(res, 401, { error: 'unauthorized' });
+  let json;
+  try { json = JSON.parse(body.toString('utf8')); } catch { return reply(res, 400, { error: 'bad request' }); }
+  const img = json.image || {};
+  const ext = String(img.ext || '').toLowerCase();
+  if (!EXTENSIONS.has(ext) || typeof img.data !== 'string' || !img.data) return reply(res, 400, { error: 'bad image' });
+  sweepStaged();
+  fs.mkdirSync(STAGED, { recursive: true, mode: 0o700 });
+  const id = crypto.randomBytes(12).toString('hex');
+  fs.writeFileSync(path.join(STAGED, `${id}.${ext}`), Buffer.from(img.data, 'base64'), { mode: 0o600 });
+  log(`staged ${id} for ${auth.device.id}`);
+  reply(res, 200, { photo: id });
+}
+
 let sending = Promise.resolve();   // one send at a time
 
 async function handleSend(req, res, auth) {
@@ -310,7 +329,9 @@ async function handleSend(req, res, auth) {
     return reply(res, 400, { error: 'bad image' });
   }
 
-  const args = [to, ...files];   // image files only; multi-platform-broadcast checks each really is an image
+  // image files only; multi-platform-broadcast checks each really is an image. the phone app
+  // frames its photos itself and says so, and then they go out as they are
+  const args = [...(json.framed === true ? ['--framed'] : []), to, ...files];
 
   const run = () => new Promise((resolve) => {
     execFile(SENDER, args, { timeout: 120000, env: withTitle(frameTitle(json.title)) }, (err, stdout, stderr) => {
@@ -335,13 +356,17 @@ function serve() {
     Promise.resolve().then(() => {
       if (req.method === 'POST' && urlPath === '/pair') return handlePair(req, res);
 
-      const known = (req.method === 'GET' && urlPath === '/recipients') || (req.method === 'POST' && (urlPath === '/send' || urlPath === '/preview'));
+      const known = (req.method === 'GET' && urlPath === '/recipients') || (req.method === 'POST' && (urlPath === '/send' || urlPath === '/preview' || urlPath === '/stage'));
       if (!known) { reply(res, 404, { error: 'not found' }); req.resume(); return; }
       if (!allow('requests', 120, 60 * 1000)) { reply(res, 429, { error: 'slow down' }); req.resume(); return; }
 
       const auth = authenticate(req, urlPath);
       if (!auth) { log(`rejected unsigned/invalid ${req.method} ${urlPath}`); return deny(req, res); }
       if (urlPath === '/recipients') { req.resume(); return reply(res, 200, { recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames() }); }
+      if (urlPath === '/stage') {
+        if (!allow('previews', 30, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
+        return handleStage(req, res, auth);
+      }
       if (urlPath === '/preview') {
         if (!allow('previews', 30, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
         return handlePreview(req, res, auth);

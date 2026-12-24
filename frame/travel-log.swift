@@ -24,6 +24,23 @@ func fail(_ m: String) -> Never { FileHandle.standardError.write(("travel-log: "
 func note(_ m: String) { FileHandle.standardError.write((m + "\n").data(using: .utf8)!) }
 
 let a = CommandLine.arguments
+// travel-log --pad <in> <out.jpg> w|h <share>
+// for a photo the phone has already framed: adds the strip of spare black some chat apps need
+// under it and changes nothing else. the strip is that share of the image's width (w), or of the
+// finished image's height (h)
+if a.count == 6, a[1] == "--pad" {
+  guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: a[2]) as CFURL, nil),
+        let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 6000] as CFDictionary) else { fail("can't read \(a[2])") }
+  guard let share = Double(a[5]).map({ CGFloat($0) }), share >= 0, share <= 0.5, a[4] == "w" || a[4] == "h" else { fail("usage: travel-log --pad <in> <out.jpg> w|h <share up to 0.5>") }
+  let w = CGFloat(image.width), h = CGFloat(image.height)
+  let gap = (a[4] == "w" ? w * share : h * share / (1 - share)).rounded(.up)
+  let canvas = CGContext(data: nil, width: Int(w), height: Int(h + gap), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+  canvas.setFillColor(NSColor.black.cgColor); canvas.fill(CGRect(x: 0, y: 0, width: w, height: h + gap))
+  canvas.draw(image, in: CGRect(x: 0, y: gap, width: w, height: h))   // origin is bottom-left: the strip is underneath
+  guard let jpeg = NSBitmapImageRep(cgImage: canvas.makeImage()!).representation(using: .jpeg, properties: [.compressionFactor: 0.92]) else { fail("couldn't encode") }
+  do { try jpeg.write(to: URL(fileURLWithPath: a[3])) } catch { fail("couldn't write \(a[3])") }
+  exit(0)
+}
 guard a.count >= 3 && a.count <= 6 else { fail("usage: travel-log <in> <out.jpg> [both|below|above|two-below] [tallest height/width] [hidden bottom share]") }
 guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: a[1]) as CFURL, nil) else { fail("can't read \(a[1])") }
 let thumbOpts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 2400]
