@@ -95,15 +95,18 @@ struct ShareView: View {
                         ZStack {
                             Circle().strokeBorder(.white, lineWidth: 4).frame(width: 74, height: 74)
                             Circle().fill(.white).frame(width: 60, height: 60).scaleEffect(arrived ? 74.0 / 60.0 : 0.86)   // from the size the pressed shutter left it
-                            Group {
-                                if sending {
-                                    ProgressView().tint(.black)
+                            // a spinner while the photo is on its way or going out; the icon springs in when it can be sent
+                            ZStack {
+                                if sending || photos.isEmpty {
+                                    ProgressView().tint(.black).transition(.opacity)
                                 } else {
                                     Image(systemName: failure == nil ? "paperplane.fill" : "arrow.clockwise").font(.title.weight(.semibold))
+                                        // with no one to send it to, only the icon greys out
+                                        .foregroundStyle(.black.opacity(chosen.isEmpty ? 0.25 : 1))
+                                        .transition(.scale(scale: 0.4).combined(with: .opacity))
                                 }
                             }
-                            // until there is something to send and someone to send it to, only the icon greys out
-                            .foregroundStyle(.black.opacity(photos.isEmpty || chosen.isEmpty ? 0.25 : 1))
+                            .animation(.spring(response: 0.3, dampingFraction: 0.65), value: sending || photos.isEmpty)
                             .opacity(arrived ? 1 : 0)
                         }
                         .contentShape(Circle())
