@@ -118,30 +118,34 @@ struct ShareView: View {
 
                     Spacer()
 
-                    Color.clear.frame(width: 54, height: 54)
+                    // who it goes to: a round button matching the discard button, opening the list
+                    Button {
+                        failure = nil
+                        choosing = true
+                    } label: {
+                        Image(systemName: "person.2.fill")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(chosen.isEmpty ? .orange : .white)
+                            .frame(width: 54, height: 54)
+                            .background(.white.opacity(0.14), in: Circle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .disabled(sending)
+                    .accessibilityLabel("Send to")
+                    .accessibilityValue(summary)
                 }
                 .padding(.horizontal, 36)
                 .frame(maxWidth: .infinity)
                 .frame(height: CameraView.controlsHeight)
                 .overlay(alignment: .bottom) {
-                    // who it goes to, under the send button; tapping it opens the list
-                    Button {
-                        failure = nil
-                        choosing = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(sending ? progress : summary).lineLimit(1)
-                            if !sending { Image(systemName: "chevron.up").font(.caption2.weight(.bold)) }
-                        }
-                        .font(.subheadline)
-                        .foregroundStyle(chosen.isEmpty && !sending ? .orange : .secondary)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
+                    // while sending, who it is going to now, under the send button
+                    if sending {
+                        Text(progress).lineLimit(1)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 24)
+                            .offset(y: 10)
                     }
-                    .buttonStyle(PressStyle())
-                    .disabled(sending)
-                    .offset(y: 16)
                 }
             }
             .frame(width: space.size.width, height: space.size.height)
@@ -191,7 +195,7 @@ struct ShareView: View {
         let names = chosen
         if recipients.isEmpty { return "No recipients saved on the Mac" }
         if names.isEmpty { return "To no one" }
-        if names.count == recipients.count { return "To everyone (\(names.count))" }
+        if names.count == recipients.count { return "To everyone" }
         if names.count <= 2 { return "To " + names.joined(separator: " and ") }
         return "To \(names[0]), \(names[1]) and \(names.count - 2) more"
     }
