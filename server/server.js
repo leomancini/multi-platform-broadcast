@@ -58,18 +58,40 @@ function writeJSON(file, value) {
 }
 const loadDevices = () => readJSON(DEVICES, []);
 
+// how the phone app lists the saved names, from an optional file beside the recipients file:
+//   fcc = FCC               shown under that name instead of the short one
+//   me-whatsapp = testing   listed in a "Testing" group at the bottom, and not selected to begin with
+const APP_NAMES = path.join(HOME, '.config', 'multi-platform-broadcast', 'app-names');
+const APPS = { imessage: 'iMessage', telegram: 'Telegram', wechat: 'WeChat', whatsapp: 'WhatsApp' };
+function appNames() {
+  let text = '';
+  try { text = fs.readFileSync(APP_NAMES, 'utf8'); } catch { return {}; }
+  const names = {};
+  for (const line of text.split('\n')) {
+    if (/^\s*(#|$)/.test(line) || !line.includes('=')) continue;
+    names[line.split('=')[0].trim().toLowerCase()] = line.slice(line.indexOf('=') + 1).trim().slice(0, 60);
+  }
+  return names;
+}
+
 function recipients() {
   let text = '';
   try { text = fs.readFileSync(RECIPIENTS, 'utf8'); } catch { return []; }
   const list = [];
+  const shown = appNames();
   for (const line of text.split('\n')) {
     if (/^\s*(#|$)/.test(line) || !line.includes('=')) continue;
     const name = line.split('=')[0].trim().toLowerCase();
     const target = line.slice(line.indexOf('=') + 1).trim();
     const kind = (/^(telegram|wechat|whatsapp):/.exec(target) || [])[1] || 'imessage';
-    // a wechat chat's own name, as wechat shows it, for the app to list instead of the short name
-    const label = kind === 'wechat' ? target.slice('wechat:'.length).trim().slice(0, 60) : '';
-    if (/^[a-z0-9][a-z0-9 _-]{0,40}$/.test(name)) list.push({ name, kind, label, photoOnly: true });   // everything is images only
+    // the name the app lists it under, when that isn't just the short name: the one given in the
+    // app-names file; for a testing target, the app it tests; a wechat chat's own name, as wechat
+    // shows it; or the short name without the app's name on the end (alvin-whatsapp is Alvin)
+    const testing = (shown[name] || '').toLowerCase() === 'testing';
+    const plain = name.endsWith(`-${kind}`) ? name.slice(0, -kind.length - 1) : '';
+    const label = testing ? APPS[kind]
+      : shown[name] || (kind === 'wechat' ? target.slice('wechat:'.length).trim().slice(0, 60) : plain && plain[0].toUpperCase() + plain.slice(1));
+    if (/^[a-z0-9][a-z0-9 _-]{0,40}$/.test(name)) list.push({ name, kind, label, testing, photoOnly: true });   // everything is images only
   }
   return list;
 }
@@ -78,6 +100,7 @@ const photoOnlyNames = () => recipients().filter((r) => r.photoOnly).map((r) => 
 // which app each name goes out over (imessage, telegram, wechat or whatsapp); the app groups its list by this
 const recipientKinds = () => Object.fromEntries(recipients().map((r) => [r.name, r.kind]));
 const recipientLabels = () => Object.fromEntries(recipients().filter((r) => r.label).map((r) => [r.name, r.label]));
+const testingNames = () => recipients().filter((r) => r.testing).map((r) => r.name);
 const imessageNames = () => recipients().filter((r) => r.kind === 'imessage').map((r) => r.name);   // the app marks these
 
 // ---------- signatures ----------
@@ -203,7 +226,7 @@ async function handlePair(req, res) {
   devices.push({ id, name, publicKey, paired: new Date().toISOString() });
   writeJSON(DEVICES, devices);
   log(`paired device ${id} (${name})`);
-  reply(res, 200, { device: id, recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds(), labels: recipientLabels() });
+  reply(res, 200, { device: id, recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds(), labels: recipientLabels(), testing: testingNames() });
 }
 
 // verifies the signature from the headers alone, before any body is read
@@ -367,7 +390,7 @@ function serve() {
 
       const auth = authenticate(req, urlPath);
       if (!auth) { log(`rejected unsigned/invalid ${req.method} ${urlPath}`); return deny(req, res); }
-      if (urlPath === '/recipients') { req.resume(); return reply(res, 200, { recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds(), labels: recipientLabels() }); }
+      if (urlPath === '/recipients') { req.resume(); return reply(res, 200, { recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds(), labels: recipientLabels(), testing: testingNames() }); }
       if (urlPath === '/stage') {
         if (!allow('previews', 30, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
         return handleStage(req, res, auth);

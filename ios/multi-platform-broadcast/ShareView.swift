@@ -27,7 +27,7 @@ struct ShareView: View {
     let onClose: (String?) -> Void
 
     @State private var recipients: [String] = UserDefaults.standard.stringArray(forKey: "recipients") ?? []
-    @State private var selected: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "recipients") ?? [])
+    @State private var selected: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "recipients") ?? []).subtracting(String.testingRecipients)
     @State private var choseEveryone = true    // until someone is unchecked, new names join the selection
     @State private var page: UUID?
     @State private var choosing = false
@@ -240,7 +240,9 @@ struct ShareView: View {
     private func refreshRecipients() async {
         guard let names = try? await API.recipients() else { return }
         recipients = names
-        selected = choseEveryone ? Set(names) : selected.intersection(names)
+        // everyone means everyone real: the testing targets only go in when they are ticked
+        let testing = String.testingRecipients
+        selected = choseEveryone ? Set(names).subtracting(testing).union(selected.intersection(testing).intersection(names)) : selected.intersection(names)
     }
 
     /// puts each photo in the photo library twice: as taken (unless it came from the library and is
@@ -345,14 +347,25 @@ struct RecipientSheet: View {
 
     /// the list in groups, one for each app, in a fixed order; a mac that doesn't say which app
     /// each name uses still marks the imessage ones, and the rest go under "Other"
+    private let testing = String.testingRecipients
+    /// everyone real: all but the testing targets
+    private var regular: [String] { recipients.filter { !testing.contains($0) } }
+    private var everyone: Bool { regular.allSatisfy(selected.contains) }
+
+    /// the testing targets come last, in a group of their own
     private var groups: [(title: String, names: [String])] {
+        let tests = recipients.filter(testing.contains)
+        return platforms + (tests.isEmpty ? [] : [("Testing", tests)])
+    }
+
+    private var platforms: [(title: String, names: [String])] {
         let titles = [("imessage", "iMessage"), ("whatsapp", "WhatsApp"), ("telegram", "Telegram"), ("wechat", "WeChat"), ("other", "Other")]
         func kind(_ name: String) -> String {
             let said = kinds[name] ?? (frogs.contains(name) ? "imessage" : "other")
             return titles.contains { $0.0 == said } ? said : "other"
         }
         return titles.compactMap { key, title in
-            let names = recipients.filter { kind($0) == key }
+            let names = regular.filter { kind($0) == key }
             return names.isEmpty ? nil : (title, names)
         }
     }
@@ -364,17 +377,17 @@ struct RecipientSheet: View {
         NavigationStack {
             List {
                 Section {
-                    row("Everyone", checked: selected.count == recipients.count && !recipients.isEmpty) {
-                        if selected.count == recipients.count { selected = [] } else { selected = Set(recipients) }
-                        choseEveryone = selected.count == recipients.count
+                    row("Everyone", checked: everyone && !regular.isEmpty) {
+                        if everyone { selected.subtract(regular) } else { selected.formUnion(regular) }
+                        choseEveryone = everyone
                     }
                 }
                 ForEach(groups, id: \.title) { group in
                     Section(group.title) {
                         ForEach(group.names, id: \.self) { name in
-                            row(frogs.contains(name) ? "\(name.recipientLabel) \u{1F438}" : name.recipientLabel, checked: selected.contains(name)) {
+                            row(frogs.contains(name) && !testing.contains(name) ? "\(name.recipientLabel) \u{1F438}" : name.recipientLabel, checked: selected.contains(name)) {
                                 if selected.contains(name) { selected.remove(name) } else { selected.insert(name) }
-                                choseEveryone = selected.count == recipients.count
+                                choseEveryone = everyone
                             }
                         }
                     }

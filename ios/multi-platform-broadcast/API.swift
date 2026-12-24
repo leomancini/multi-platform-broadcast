@@ -8,6 +8,9 @@ enum APIError: LocalizedError {
 }
 
 extension String {
+    /// the saved names that are only for testing: listed apart, and not selected unless asked for
+    static var testingRecipients: Set<String> { Set(UserDefaults.standard.stringArray(forKey: "testing") ?? []) }
+
     /// a saved recipient's name as the app shows it: the chat's real name where the mac gave one
     /// (wechat chats), otherwise the short name in sentence case
     var recipientLabel: String {
@@ -53,8 +56,8 @@ struct API {
     }
 
     private struct PairRequest: Encodable { let code: String; let publicKey: String; let name: String }
-    private struct PairResponse: Decodable { let device: String; let recipients: [String]; let photoOnly: [String]?; let imessage: [String]?; let kinds: [String: String]?; let labels: [String: String]? }
-    private struct RecipientsResponse: Decodable { let recipients: [String]; let photoOnly: [String]?; let imessage: [String]?; let kinds: [String: String]?; let labels: [String: String]? }
+    private struct PairResponse: Decodable { let device: String; let recipients: [String]; let photoOnly: [String]?; let imessage: [String]?; let kinds: [String: String]?; let labels: [String: String]?; let testing: [String]? }
+    private struct RecipientsResponse: Decodable { let recipients: [String]; let photoOnly: [String]?; let imessage: [String]?; let kinds: [String: String]?; let labels: [String: String]?; let testing: [String]? }
     // images only, no text field. a photo goes either as its file or as the id the mac gave it when
     // it was staged. `framed` tells the mac the phone has drawn the frame already
     private struct SendRequest: Encodable { let to: String; let images: [OutgoingImage]; let photos: [String]; let framed: Bool }
@@ -79,6 +82,7 @@ struct API {
         UserDefaults.standard.set(response.imessage ?? [], forKey: "imessage")
         UserDefaults.standard.set(response.kinds ?? [:], forKey: "kinds")
         UserDefaults.standard.set(response.labels ?? [:], forKey: "labels")
+        UserDefaults.standard.set(response.testing ?? [], forKey: "testing")
         deviceID = response.device
         return response.recipients
     }
@@ -91,6 +95,7 @@ struct API {
         UserDefaults.standard.set(response.imessage ?? [], forKey: "imessage")
         UserDefaults.standard.set(response.kinds ?? [:], forKey: "kinds")
         UserDefaults.standard.set(response.labels ?? [:], forKey: "labels")
+        UserDefaults.standard.set(response.testing ?? [], forKey: "testing")
         return response.recipients
     }
 
