@@ -128,12 +128,20 @@ on headerText(nm)
   return ""
 end headerText
 
--- the header is the chat name, or for groups the name followed by " (member count)"
+-- the header is the chat name, or for groups the name followed by the member
+-- count in brackets, with or without a space before it: "name (4)" or "name(4)"
 on headerMatches(header, nm)
   if header is nm then return true
-  if header does not start with (nm & " (") then return false
   if header does not end with ")" then return false
-  set inner to text ((length of nm) + 3) thru -2 of header
+  if header starts with (nm & " (") then
+    set skip to 3
+  else if header starts with (nm & "(") then
+    set skip to 2
+  else
+    return false
+  end if
+  if (length of header) < (length of nm) + skip + 1 then return false
+  set inner to text ((length of nm) + skip) thru -2 of header
   if inner is "" then return false
   repeat with c in (characters of inner)
     if (c as text) is not in "0123456789" then return false
@@ -159,7 +167,9 @@ on sendButton(nm)
 end sendButton
 
 -- finds the chat in the main window's list by its exact name and double-clicks
--- it, which opens it in its own window
+-- it, which opens it in its own window. it only looks at the top of the list
+-- (the first ten or so chats, the ones in view once the list is scrolled all the
+-- way up): the chats photos go to are recent ones, so that is where they are
 on openChat(nm, clickTool, scrollTool)
   if not my hasWindow("WeChat") then error "wechat: the main window isn't open (is wechat logged in?). nothing sent."
   my raise("WeChat")
@@ -167,39 +177,54 @@ on openChat(nm, clickTool, scrollTool)
   set lx to (item 1 of wb) + 200
   set ly to (item 2 of wb) + 350
   do shell script quoted form of scrollTool & " " & lx & " " & ly & " 10 80"
-  delay 1
-  repeat 15 times
-    set hit to my findRow(nm, wb)
-    if hit is not missing value then
-      do shell script quoted form of clickTool & " " & (item 1 of hit) & " " & (item 2 of hit) & " 2"
-      repeat 10 times
-        delay 0.5
-        if my hasWindow(nm) then return
-      end repeat
-      return
-    end if
-    do shell script quoted form of scrollTool & " " & lx & " " & ly & " -3 6"
-    delay 0.9
+  delay 1.5
+  set hit to my findRow(nm)
+  if hit is missing value then error "wechat: no chat named \"" & nm & "\" among the first chats in the list. nothing sent."
+  do shell script quoted form of clickTool & " " & (item 1 of hit) & " " & (item 2 of hit) & " 2"
+  repeat 10 times
+    delay 0.5
+    if my hasWindow(nm) then return
   end repeat
 end openChat
 
-on findRow(nm, wb)
+-- the middle of the row with exactly that name, among the rows in view.
+-- the rows are read straight from the list. asking the window for its "entire
+-- contents" instead makes wechat scroll the list down a row or two each time it
+-- is asked, so the top chat was never seen and the list crept down on every look
+on findRow(nm)
   tell application "System Events" to tell process "WeChat"
-    set w to (first window whose name is "WeChat")
-    set els to entire contents of w
-    repeat with e in els
+    set L to my chatList(first window whose name is "WeChat", 0)
+    if L is missing value then error "wechat: can't find the chat list. nothing sent."
+    set {lx, ly} to position of L
+    set {lw, lh} to size of L
+    repeat with e in (UI elements of L)
       try
-        if (role of e as text) is "AXStaticText" then
-          set t to title of e as text
-          if t is not "" and (paragraph 1 of t) is nm then
-            set {x, y} to position of e
-            set {ww, hh} to size of e
-            set cy to y + hh / 2
-            if ww > 0 and cy > ((item 2 of wb) + 60) and cy < ((item 2 of wb) + (item 4 of wb) - 10) then return {(x + ww / 2) as integer, cy as integer}
-          end if
+        set t to title of e as text
+        if t is not "" and (paragraph 1 of t) is nm then
+          set {x, y} to position of e
+          set {ww, hh} to size of e
+          set cy to y + hh / 2
+          if ww > 0 and cy > ly + 5 and cy < ly + lh - 5 then return {(x + ww / 2) as integer, cy as integer}
         end if
       end try
     end repeat
   end tell
   return missing value
 end findRow
+
+-- the list named "Chats", looked for a few levels down through the window's groups
+on chatList(e, depth)
+  tell application "System Events"
+    repeat with k in (UI elements of e)
+      try
+        set r to role of k as text
+        if r is "AXList" and (title of k as text) is "Chats" then return contents of k
+        if depth < 5 and (r is "AXGroup" or r is "AXSplitGroup") then
+          set found to my chatList(k, depth + 1)
+          if found is not missing value then return found
+        end if
+      end try
+    end repeat
+  end tell
+  return missing value
+end chatList
