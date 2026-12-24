@@ -133,7 +133,19 @@ send() {  # send <image file>
     [[ -x "$CHANNELS/whatsapp-send" ]] || { echo "multi-platform-broadcast: whatsapp sending isn't set up yet. nothing sent." >&2; return 1; }
     screen_locked && { echo "multi-platform-broadcast: the mac's screen is locked, so whatsapp can't be driven. nothing sent." >&2; return 1; }
     if (( $#rehearse )); then WHATSAPP_DRY=1 "$CHANNELS/whatsapp-send" "$wa_phone" "$wa_title" "$1" >/dev/null
-    else "$CHANNELS/whatsapp-send" "$wa_phone" "$wa_title" "$1" >/dev/null; fi
+    else
+      # whatsapp now and then ignores every paste in one go and takes the next
+      # go's first. that failure is certain to have sent nothing, so it alone
+      # is tried once more; anything else is reported as it is
+      local err
+      err="$("$CHANNELS/whatsapp-send" "$wa_phone" "$wa_title" "$1" 2>&1 >/dev/null)" && return 0
+      if [[ "$err" == *"the photo preview didn't appear. nothing sent."* ]]; then
+        sleep 2
+        "$CHANNELS/whatsapp-send" "$wa_phone" "$wa_title" "$1" >/dev/null
+      else
+        print -ru2 -- "$err"; return 1
+      fi
+    fi
     return
   fi
   if [[ "$kind" == telegram ]]; then
