@@ -254,6 +254,27 @@ struct ShareView: View {
             if let framed = photo.framedFile { files.append(framed) }
         }
         guard !files.isEmpty else { return true }
+        // with full access the photos also go into one album, the same one every time. without it
+        // (only "add photos" allowed) they are still saved, just not in the album: an app that may
+        // only add can't find an album again once it has made it
+        if await PHPhotoLibrary.requestAuthorization(for: .readWrite) == .authorized {
+            let album = Self.album()
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    let made = files.compactMap { file -> PHObjectPlaceholder? in
+                        let request = PHAssetCreationRequest.forAsset()
+                        request.addResource(with: .photo, data: file, options: nil)
+                        return request.placeholderForCreatedAsset
+                    }
+                    let into = album.flatMap { PHAssetCollectionChangeRequest(for: $0) }
+                        ?? PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: Self.albumTitle)
+                    into.addAssets(made as NSArray)
+                }
+                return true
+            } catch {
+                return false
+            }
+        }
         let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard access == .authorized || access == .limited else { return false }
         do {
@@ -264,6 +285,16 @@ struct ShareView: View {
         } catch {
             return false
         }
+    }
+
+    static let albumTitle = "Travel Log"
+
+    /// the album the app's photos are kept in, if it has been made already: the first of the
+    /// user's own albums with that name
+    private static func album() -> PHAssetCollection? {
+        let options = PHFetchOptions()
+        options.predicate = NSPredicate(format: "localizedTitle == %@", albumTitle)
+        return PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: options).firstObject
     }
 
     /// the framed photo as a jpeg, 2400 pixels wide: the same view the screen shows, drawn larger,

@@ -4,6 +4,8 @@
 <dict>
   <key>NSCameraUsageDescription</key>
   <string>to take the photos you share.</string>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>to keep the photos you send together in one travel log album.</string>
   <key>NSPhotoLibraryAddUsageDescription</key>
   <string>to save the photos you send, and their travel log frames, to your library.</string>
   <key>NSLocationWhenInUseUsageDescription</key>
