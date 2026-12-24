@@ -112,8 +112,9 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
                 DispatchQueue.main.async { self.finish(nil) }
                 return
             }
-            // the app's screen stays portrait, so the photo is turned to match how the phone is held
-            if let angle = self.rotation?.videoRotationAngleForHorizonLevelCapture, connection.isVideoRotationAngleSupported(angle) {
+            // the photo is taken the way the viewfinder shows it: upright on the app's portrait screen,
+            // however the phone is turned, so what is sent is what was framed
+            if let angle = self.rotation?.videoRotationAngleForHorizonLevelPreview, connection.isVideoRotationAngleSupported(angle) {
                 connection.videoRotationAngle = angle
             }
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])

@@ -1,3 +1,4 @@
+import Photos
 import SwiftUI
 
 /// a photo on its way out: the file to send, and what is known about it so far
@@ -6,7 +7,9 @@ struct DraftPhoto: Identifiable {
     let plain: UIImage            // the photo as taken
     let caption: FrameCaption     // the frame's words, as far as the phone can tell them
     let payload: OutgoingImage
+    let fromCamera: Bool          // taken just now, so not in the photo library yet
     var framed: UIImage?          // the travel log frame, as the mac drew it
+    var framedFile: Data?         // and the mac's jpeg of it, at full size
     var staged: String?           // the mac's id for the uploaded file
 }
 
@@ -27,77 +30,83 @@ struct ShareView: View {
     @State private var sending = false
     @State private var progress = ""
     @State private var failure: String?
+    @State private var saved = false           // the photos go into the library once, however many tries sending takes
+    @State private var unsaved = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button { onClose(nil) } label: {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 36, height: 36)
-                        .background(.white.opacity(0.14), in: Circle())
-                }
-                .tint(.white)
-                .disabled(sending)
-                .accessibilityLabel("Discard")
-                Spacer()
-                if photos.count > 1, let index = photos.firstIndex(where: { $0.id == page }) {
-                    Text("\(index + 1) of \(photos.count)").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.horizontal, 16)
-            .frame(height: CameraView.barHeight)
-
-            TabView(selection: $page) {
-                ForEach(photos) { photo in
-                    preview(photo).tag(Optional(photo.id))
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-
-            VStack(spacing: 12) {
-                if let failure {
-                    Label(failure, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                        .multilineTextAlignment(.center)
-                }
-
-                Button {
-                    Task { await share() }
-                } label: {
-                    Group {
-                        if sending { ProgressView().tint(.black) } else { Label(failure == nil ? "Send" : "Try again", systemImage: "paperplane.fill").font(.headline) }
+        // the frame stays where the camera had it, at the top and as wide as the screen, and the
+        // buttons are centred in the height left under it
+        GeometryReader { space in
+            let room = CGSize(width: space.size.width, height: max(space.size.height - CameraView.controlsHeight, 0))
+            VStack(spacing: 0) {
+                TabView(selection: $page) {
+                    ForEach(photos) { photo in
+                        preview(photo, in: room)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .tag(Optional(photo.id))
                     }
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 50)
-                    .background(.white.opacity(sending || chosen.isEmpty ? 0.35 : 1), in: Capsule())
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .disabled(sending || chosen.isEmpty)
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .frame(height: photos.map { frameSize($0, in: room).height }.max() ?? 0)
 
-                Button {
-                    failure = nil
-                    choosing = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(sending ? progress : summary).lineLimit(1)
-                        if !sending { Image(systemName: "chevron.up").font(.caption2.weight(.bold)) }
+                VStack(spacing: 10) {
+                    if let failure {
+                        Label(failure, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                            .multilineTextAlignment(.center)
+                    } else if photos.count > 1, let index = photos.firstIndex(where: { $0.id == page }) {
+                        Text("\(index + 1) of \(photos.count)").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
                     }
-                    .font(.subheadline)
-                    .foregroundStyle(chosen.isEmpty && !sending ? .orange : .secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
+
+                    HStack(spacing: 12) {
+                        Button { onClose(nil) } label: {
+                            Image(systemName: "xmark")
+                                .font(.body.weight(.semibold))
+                                .frame(width: 50, height: 50)
+                                .background(.white.opacity(0.14), in: Circle())
+                        }
+                        .tint(.white)
+                        .disabled(sending)
+                        .accessibilityLabel("Discard")
+
+                        Button {
+                            Task { await share() }
+                        } label: {
+                            Group {
+                                if sending { ProgressView().tint(.black) } else { Label(failure == nil ? "Send" : "Try again", systemImage: "paperplane.fill").font(.headline) }
+                            }
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50)
+                            .background(.white.opacity(sending || chosen.isEmpty ? 0.35 : 1), in: Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(sending || chosen.isEmpty)
+                    }
+
+                    Button {
+                        failure = nil
+                        choosing = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(sending ? progress : summary).lineLimit(1)
+                            if !sending { Image(systemName: "chevron.up").font(.caption2.weight(.bold)) }
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(chosen.isEmpty && !sending ? .orange : .secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(sending)
                 }
-                .buttonStyle(.plain)
-                .disabled(sending)
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
+            .frame(width: space.size.width, height: space.size.height)
         }
         .sheet(isPresented: $choosing) {
             RecipientSheet(recipients: recipients, frogs: Set(UserDefaults.standard.stringArray(forKey: "imessage") ?? []), selected: $selected, choseEveryone: $choseEveryone)
@@ -136,23 +145,26 @@ struct ShareView: View {
         return "To \(names[0]), \(names[1]) and \(names.count - 2) more"
     }
 
-    /// full width, in the same place the camera showed it; narrower only if the photo is too tall to fit
-    private func preview(_ photo: DraftPhoto) -> some View {
-        GeometryReader { space in
-            Group {
-                if let framed = photo.framed {
-                    let width = min(space.size.width, (space.size.height * framed.size.width / framed.size.height).rounded(.down))
-                    Image(uiImage: framed)
-                        .resizable()
-                        .frame(width: width, height: width * framed.size.height / framed.size.width)
-                } else {
-                    let rows = photo.caption.rows
-                    TravelLogFrame(metrics: .fitting(space.size, aspect: photo.plain.size.height / photo.plain.size.width, rows: rows), rows: rows) {
-                        Image(uiImage: photo.plain).resizable().scaledToFill()
-                    }
-                }
+    /// how big a photo's frame is drawn: as wide as the screen, narrower only if it would be too tall
+    private func frameSize(_ photo: DraftPhoto, in room: CGSize) -> CGSize {
+        if let framed = photo.framed {
+            let width = min(room.width, (room.height * framed.size.width / framed.size.height).rounded(.down))
+            return CGSize(width: width, height: width * framed.size.height / framed.size.width)
+        }
+        let metrics = FrameMetrics.fitting(room, aspect: photo.plain.size.height / photo.plain.size.width, rows: photo.caption.rows)
+        return CGSize(width: metrics.width, height: metrics.height)
+    }
+
+    /// the phone's own drawing of the frame until the mac's arrives, then the mac's
+    @ViewBuilder private func preview(_ photo: DraftPhoto, in room: CGSize) -> some View {
+        if let framed = photo.framed {
+            let size = frameSize(photo, in: room)
+            Image(uiImage: framed).resizable().frame(width: size.width, height: size.height)
+        } else {
+            let rows = photo.caption.rows
+            TravelLogFrame(metrics: .fitting(room, aspect: photo.plain.size.height / photo.plain.size.width, rows: rows), rows: rows) {
+                Image(uiImage: photo.plain).resizable().scaledToFill()
             }
-            .frame(width: space.size.width, height: space.size.height, alignment: .top)
         }
     }
 
@@ -161,10 +173,11 @@ struct ShareView: View {
         if UserDefaults.standard.bool(forKey: "demoLocal") { return }   // keep the phone's own drawing on screen
         #endif
         for photo in photos where photo.framed == nil {
-            let result = try? await API.preview(photo.payload)
+            let result = try? await API.preview(photo.payload, title: photo.caption.title)
             guard let index = photos.firstIndex(where: { $0.id == photo.id }) else { continue }
             if let result {
                 photos[index].framed = result.framed
+                photos[index].framedFile = result.file
                 photos[index].staged = result.photo
             }
         }
@@ -176,6 +189,38 @@ struct ShareView: View {
         selected = choseEveryone ? Set(names) : selected.intersection(names)
     }
 
+    /// puts each photo in the photo library twice: as taken (unless it came from the library and is
+    /// there already), and in its travel log frame. false if the library wouldn't take them
+    private func saveToLibrary() async -> Bool {
+        var files: [Data] = []
+        for photo in photos {
+            if photo.fromCamera, let original = Data(base64Encoded: photo.payload.data) { files.append(original) }
+            if let framed = photo.framedFile ?? drawnFrame(photo) { files.append(framed) }
+        }
+        guard !files.isEmpty else { return true }
+        let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard access == .authorized || access == .limited else { return false }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                for file in files { PHAssetCreationRequest.forAsset().addResource(with: .photo, data: file, options: nil) }
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// the phone's own drawing of the frame as a jpeg, for when the mac's never arrived
+    @MainActor private func drawnFrame(_ photo: DraftPhoto) -> Data? {
+        let rows = photo.caption.rows
+        let metrics = FrameMetrics(width: 400, aspect: photo.plain.size.height / photo.plain.size.width, rows: rows)
+        let renderer = ImageRenderer(content: TravelLogFrame(metrics: metrics, rows: rows) {
+            Image(uiImage: photo.plain).resizable().scaledToFill()
+        })
+        renderer.scale = 4
+        return renderer.uiImage?.jpegData(compressionQuality: 0.9)
+    }
+
     /// sends every photo to each selected recipient, and to no one else. if some fail, they stay
     /// selected (and only they do), so trying again doesn't send twice to those who got it.
     private func share() async {
@@ -184,13 +229,18 @@ struct ShareView: View {
         let everyone = targets.count == recipients.count
         sending = true
         failure = nil
+        if !saved {
+            saved = true
+            progress = "Saving to Photos"
+            unsaved = !(await saveToLibrary())
+        }
         var failed: [String] = []
         var reason = ""
         for (index, name) in targets.enumerated() {
             progress = targets.count == 1 ? "Sending to \(name)" : "Sending to \(name) · \(index + 1) of \(targets.count)"
             do {
                 for photo in photos {
-                    try await API.send(to: name, image: photo.payload, staged: photo.staged)
+                    try await API.send(to: name, image: photo.payload, staged: photo.staged, title: photo.caption.title)
                 }
             } catch {
                 failed.append(name)
@@ -206,7 +256,7 @@ struct ShareView: View {
         if failed.isEmpty {
             let what = photos.count == 1 ? "Sent" : "Sent \(photos.count) photos"
             let whom = everyone ? "everyone" : targets.count <= 2 ? targets.joined(separator: " and ") : "\(targets.count) people"
-            onClose("\(what) to \(whom)")
+            onClose("\(what) to \(whom)" + (unsaved ? ", not saved to Photos" : ""))
         } else {
             choseEveryone = false
             selected = Set(failed)

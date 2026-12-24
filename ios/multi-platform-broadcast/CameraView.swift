@@ -12,12 +12,16 @@ struct CameraView: View {
     @State private var loading = false
     @State private var drafts: [DraftPhoto]?
     @State private var notice: Notice?
+    /// the frame's title, changed by tapping it and kept until it is changed again
+    @AppStorage("frameTitle") private var savedTitle = ""
+    @State private var editingTitle = false
+    @State private var typedTitle = ""
 
     struct Notice: Equatable { let text: String; let good: Bool }
 
     private static let allowedExtensions: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp", "tiff"]
-    /// both screens keep the frame in the same place, under a bar this tall
-    static let barHeight: CGFloat = 44
+    /// the least height both screens keep under the frame for their buttons
+    static let controlsHeight: CGFloat = 150
     /// the camera's photos are 3 wide by 4 tall
     private static let aspect: CGFloat = 4.0 / 3.0
 
@@ -35,6 +39,17 @@ struct CameraView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .alert("Title", isPresented: $editingTitle) {
+            TextField(TravelLog.usualTitle, text: $typedTitle)
+                .textInputAutocapitalization(.words)
+            Button("Save") {
+                // an empty title goes back to the usual one
+                savedTitle = String(typedTitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(TravelLog.titleLimit))
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Shown at the top of every photo you send. Up to \(TravelLog.titleLimit) characters.")
+        }
         .onChange(of: drafts == nil) { _, showingCamera in
             if showingCamera { camera.start() } else { camera.stop() }
         }
@@ -59,41 +74,45 @@ struct CameraView: View {
         }
     }
 
-    private var cameraScreen: some View {
-        VStack(spacing: 0) {
-            // empty, but it keeps the frame where the share screen has it under its close button
-            Color.clear.frame(height: Self.barHeight)
+    /// the title in force: what was last typed, or the usual one
+    private var title: String {
+        let saved = savedTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return saved.isEmpty ? TravelLog.usualTitle : String(saved.prefix(TravelLog.titleLimit))
+    }
 
+    /// the frame sits at the top of the screen, as wide as the screen, and the buttons are centred
+    /// in whatever height is left under it
+    private var cameraScreen: some View {
+        GeometryReader { space in
             // the frame is drawn here on the phone, the same way the mac will draw the photo that
             // is sent, and the minute ticks over as it would on the photo
             TimelineView(.everyMinute) { time in
-                let caption = FrameCaption(when: TravelLog.when(time.date), place: camera.place, weather: camera.weather)
-                GeometryReader { space in
-                    let metrics = FrameMetrics.fitting(space.size, aspect: Self.aspect, rows: caption.rows)
-                    let live = camera.access == .allowed || camera.access == .unknown
-                    TravelLogFrame(metrics: metrics, rows: caption.rows, hairline: !live) { viewfinder(metrics) }
-                        .frame(width: space.size.width, height: space.size.height, alignment: .top)
+                let caption = FrameCaption(title: title, when: TravelLog.when(time.date), place: camera.place, weather: camera.weather)
+                let room = CGSize(width: space.size.width, height: max(space.size.height - Self.controlsHeight, 0))
+                let metrics = FrameMetrics.fitting(room, aspect: Self.aspect, rows: caption.rows)
+                let live = camera.access == .allowed || camera.access == .unknown
+                VStack(spacing: 0) {
+                    TravelLogFrame(metrics: metrics, rows: caption.rows, hairline: !live, onTitleTap: {
+                        typedTitle = title
+                        editingTitle = true
+                    }) { viewfinder(metrics) }
+                    controls
+                        .padding(.horizontal, 36)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .top) {
+                            if let notice {
+                                Label(notice.text, systemImage: notice.good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                    .foregroundStyle(notice.good ? .green : .orange)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 20)
+                                    .padding(.top, 10)
+                                    .transition(.opacity)
+                            }
+                        }
                 }
+                .frame(width: space.size.width, height: space.size.height)
             }
-
-            Group {
-                if let notice {
-                    Label(notice.text, systemImage: notice.good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(notice.good ? .green : .orange)
-                        .transition(.opacity)
-                } else {
-                    Text(" ")
-                }
-            }
-            .font(.subheadline.weight(.medium))
-            .lineLimit(1)
-            .padding(.horizontal, 20)
-            .frame(height: 30)
-
-            controls
-                .padding(.horizontal, 36)
-                .padding(.top, 4)
-                .padding(.bottom, 16)
         }
     }
 
@@ -145,7 +164,7 @@ struct CameraView: View {
 
             Button {
                 // the share screen opens with the caption the camera was showing when the shutter was pressed
-                let caption = FrameCaption(when: TravelLog.when(Date()), place: camera.place, weather: camera.weather)
+                let caption = FrameCaption(title: title, when: TravelLog.when(Date()), place: camera.place, weather: camera.weather)
                 camera.capture { data in
                     if let data { open(data, caption: caption) } else { show(Notice(text: "Couldn't take that photo", good: false)) }
                 }
@@ -177,7 +196,7 @@ struct CameraView: View {
     private func open(_ data: Data, caption: FrameCaption) {
         guard let image = UIImage(data: data) else { return show(Notice(text: "Couldn't read that photo", good: false)) }
         notice = nil
-        drafts = [DraftPhoto(plain: image, caption: caption, payload: OutgoingImage(ext: "jpg", data: data.base64EncodedString()))]
+        drafts = [DraftPhoto(plain: image, caption: caption, payload: OutgoingImage(ext: "jpg", data: data.base64EncodedString()), fromCamera: true)]
     }
 
     private func load(_ items: [PhotosPickerItem]) async {
@@ -190,9 +209,9 @@ struct CameraView: View {
             let ext = item.supportedContentTypes.compactMap(\.preferredFilenameExtension).first?.lowercased() ?? ""
             if Self.allowedExtensions.contains(ext) {
                 // send the original file untouched
-                loaded.append(DraftPhoto(plain: plain, caption: caption, payload: OutgoingImage(ext: ext, data: data.base64EncodedString())))
+                loaded.append(DraftPhoto(plain: plain, caption: caption, payload: OutgoingImage(ext: ext, data: data.base64EncodedString()), fromCamera: false))
             } else if let jpeg = image.jpegData(compressionQuality: 0.92) {
-                loaded.append(DraftPhoto(plain: plain, caption: caption, payload: OutgoingImage(ext: "jpg", data: jpeg.base64EncodedString())))
+                loaded.append(DraftPhoto(plain: plain, caption: caption, payload: OutgoingImage(ext: "jpg", data: jpeg.base64EncodedString()), fromCamera: false))
             }
         }
         loading = false

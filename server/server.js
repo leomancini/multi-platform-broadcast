@@ -212,6 +212,13 @@ function authenticate(req, urlPath) {
   return { device, sig };
 }
 
+// the frame's title, which the phone's owner can change in the app: one short line, or '' for the usual one
+function frameTitle(value) {
+  if (typeof value !== 'string') return '';
+  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 30);
+}
+const withTitle = (title) => (title ? { ...process.env, TRAVEL_LOG_TITLE: title } : process.env);
+
 // ---------- staged photos ----------
 
 function sweepStaged() {
@@ -248,21 +255,19 @@ async function handlePreview(req, res, auth) {
   const file = path.join(STAGED, `${id}.${ext}`);
   const framed = path.join(STAGED, `${id}.preview`);
   fs.writeFileSync(file, Buffer.from(img.data, 'base64'), { mode: 0o600 });
-  execFile(FRAME, [file, framed], { timeout: 60000 }, (err, stdout, stderr) => {
+  execFile(FRAME, [file, framed], { timeout: 60000, env: withTitle(frameTitle(json.title)) }, (err, stdout, stderr) => {
     if (err) {
       fs.rmSync(file, { force: true }); fs.rmSync(framed, { force: true });
       log(`preview for ${auth.device.id} failed:`, (stderr || err.message).trim().split('\n').pop());
       return reply(res, 500, { error: "couldn't frame that photo" });
     }
-    // the phone only shows it, so a smaller copy is enough
-    execFile('/usr/bin/sips', ['-Z', '1600', framed], { timeout: 30000 }, () => {
-      let preview;
-      try { preview = fs.readFileSync(framed).toString('base64'); } catch { preview = null; }
-      fs.rmSync(framed, { force: true });
-      if (!preview) { fs.rmSync(file, { force: true }); return reply(res, 500, { error: "couldn't frame that photo" }); }
-      log(`preview for ${auth.device.id}: staged ${id}`);
-      reply(res, 200, { photo: id, preview });
-    });
+    // sent at full size: the phone also saves it to its photo library
+    let preview;
+    try { preview = fs.readFileSync(framed).toString('base64'); } catch { preview = null; }
+    fs.rmSync(framed, { force: true });
+    if (!preview) { fs.rmSync(file, { force: true }); return reply(res, 500, { error: "couldn't frame that photo" }); }
+    log(`preview for ${auth.device.id}: staged ${id}`);
+    reply(res, 200, { photo: id, preview });
   });
 }
 
@@ -308,7 +313,7 @@ async function handleSend(req, res, auth) {
   const args = [to, ...files];   // image files only; multi-platform-broadcast checks each really is an image
 
   const run = () => new Promise((resolve) => {
-    execFile(SENDER, args, { timeout: 120000 }, (err, stdout, stderr) => {
+    execFile(SENDER, args, { timeout: 120000, env: withTitle(frameTitle(json.title)) }, (err, stdout, stderr) => {
       fs.rmSync(dir, { recursive: true, force: true });
       if (err) {
         log(`send to ${to} from ${auth.device.id} failed:`, (stderr || err.message).trim());

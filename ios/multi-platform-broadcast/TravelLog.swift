@@ -4,6 +4,7 @@ import SwiftUI
 
 /// the words on a travel log frame, besides its title
 struct FrameCaption: Equatable {
+    var title = TravelLog.title
     var when: String?
     var place: String?
     var weather: String?
@@ -11,7 +12,7 @@ struct FrameCaption: Equatable {
     /// the lines of text: title and date above the photo, place and weather below it.
     /// with nothing to put below, everything goes on the one line above
     var rows: [[String]] {
-        let items = [TravelLog.title, when, place, weather].compactMap { $0 }
+        let items = [title, when, place, weather].compactMap { $0 }
         return items.count > 2 ? [Array(items.prefix(2)), Array(items.dropFirst(2))] : [items]
     }
 }
@@ -20,7 +21,14 @@ struct FrameCaption: Equatable {
 /// the frame before a photo is taken. the mac still draws the photo that is sent; this has to
 /// word and lay things out the same way, so keep the two in step.
 enum TravelLog {
-    static let title = "Leo\u{2019}s Travel Log"
+    static let usualTitle = "Leo\u{2019}s Travel Log"
+    /// the longest title the mac will draw
+    static let titleLimit = 30
+    /// the frame's title: the usual one until it is changed on the camera screen, then that, kept across launches
+    static var title: String {
+        let saved = (UserDefaults.standard.string(forKey: "frameTitle") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return saved.isEmpty ? usualTitle : String(saved.prefix(titleLimit))
+    }
 
     static func when(_ date: Date, zone: TimeZone = .current) -> String {
         let format = DateFormatter()
@@ -156,7 +164,6 @@ struct FrameMetrics {
         self.width = width
         pad = width * 0.045
         photoWidth = width - pad * 2
-        photoHeight = photoWidth * aspect
         radius = max(width * 0.05, 1)
         inset = radius * 0.35
         let lineWidth = photoWidth - inset * 2
@@ -173,6 +180,10 @@ struct FrameMetrics {
         // a line of text with room around it: 4.407 and 4.4 text sizes tall
         topBand = s * (1.5 + 1.55 + 0.65 + 0.707)
         bottomBand = rows.count > 1 ? s * (1.5 + 1.55 + 0.85 + 0.5) : pad
+        // the frame is never taller than messages will show whole (3:4, less the 2.08% it hides at the
+        // bottom); a taller photo is cropped top and bottom to fit. the mac applies the same rule on
+        // every channel, so this is the crop that is sent
+        photoHeight = min(photoWidth * aspect, width * 1.3333 * (1 - 0.0208) - topBand - bottomBand)
     }
 
     /// the widest the frame can be drawn inside that space
@@ -189,6 +200,8 @@ struct TravelLogFrame<Photo: View>: View {
     let rows: [[String]]
     /// false when the photo draws the hairline itself (the live camera does)
     var hairline = true
+    /// given on the camera screen, where tapping the title edits it
+    var onTitleTap: (() -> Void)? = nil
     @ViewBuilder var photo: () -> Photo
 
     var body: some View {
@@ -215,12 +228,20 @@ struct TravelLogFrame<Photo: View>: View {
         HStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 if index > 0 { Spacer(minLength: 0) }
-                Text(item.uppercased())
+                let text = Text(item.uppercased())
                     .font(.system(size: metrics.size, weight: .medium, design: .monospaced))
                     .kerning(metrics.size * 0.04)
                     .foregroundStyle(Color(white: titled && index == 0 ? 1 : 0.62))
                     .lineLimit(1)
                     .fixedSize()
+                if titled, index == 0, let onTitleTap {
+                    // the whole height of the strip takes the tap, not just the small letters
+                    Button(action: onTitleTap) { text.frame(maxHeight: .infinity).contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Edits the title")
+                } else {
+                    text
+                }
             }
             if items.count == 1 { Spacer(minLength: 0) }
         }

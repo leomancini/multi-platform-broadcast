@@ -13,7 +13,13 @@ import AppKit
 import CoreLocation
 import ImageIO
 
-let title = "Leo\u{2019}s Travel Log"
+// the title is "Leo's Travel Log" unless TRAVEL_LOG_TITLE says otherwise: the phone app lets its
+// owner change it. one short line, never more than 30 characters
+let title: String = {
+  let given = (ProcessInfo.processInfo.environment["TRAVEL_LOG_TITLE"] ?? "")
+    .components(separatedBy: .controlCharacters).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+  return given.isEmpty ? "Leo\u{2019}s Travel Log" : String(given.prefix(30))
+}()
 func fail(_ m: String) -> Never { FileHandle.standardError.write(("travel-log: " + m + "\n").data(using: .utf8)!); exit(1) }
 func note(_ m: String) { FileHandle.standardError.write((m + "\n").data(using: .utf8)!) }
 
@@ -194,8 +200,15 @@ let W = pw + pad * 2
 let hiddenShare: CGFloat = a.count > 5 ? min(max(CGFloat(Double(a[5]) ?? 0), 0), 0.5) : 0
 let hidden = tallest.map { (W * $0 * hiddenShare).rounded(.up) }
   ?? ((topBand + ph + bottomBand) * hiddenShare / (1 - hiddenShare)).rounded(.up)
-if let tallest, topBand + ph + bottomBand + hidden > W * tallest {
-  let keep = (W * tallest - topBand - bottomBand - hidden).rounded(.down)
+// every app gets the same crop of the photo, and it is the crop the phone's camera shows. messages
+// is the strictest: it shows a photo no taller than 3:4 and hides the bottom 2.08% of that, so the
+// frame without any gap may be at most 3:4 less that share, and a taller photo is cropped top and
+// bottom evenly to fit. the gap an app needs (messages, whatsapp) is then added underneath, which
+// changes the image's height but not the photo. ios/multi-platform-broadcast/TravelLog.swift has
+// the same rule
+let standardHeight = (W * 1.3333 * (1 - 0.0208)).rounded(.down)
+if topBand + ph + bottomBand > standardHeight {
+  let keep = standardHeight - topBand - bottomBand
   if let cropped = photo.cropping(to: CGRect(x: 0, y: ((ph - keep) / 2).rounded(), width: pw, height: keep)) { photo = cropped; ph = keep }
 }
 let H = topBand + ph + bottomBand + hidden

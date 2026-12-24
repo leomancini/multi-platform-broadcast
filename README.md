@@ -2,7 +2,7 @@
 
 send photos from a mac, as you, over imessage, telegram, wechat and whatsapp, from the command line or from an iphone app. images only: no part of it can send text.
 
-every photo goes out in a "travel log" frame: the photo as a rounded rectangle on black, with a title and the date and time above it and the place and weather below, read from the photo's own exif data.
+every photo goes out in a "travel log" frame: the photo as a rounded rectangle on black, with a title and the date and time above it and the place and weather below, read from the photo's own exif data. the photo is cropped the same way on every channel (so the whole frame fits the 3:4 bubble messages shows), and that crop is what the phone's camera shows. the title is "Leo's Travel Log" unless the phone app's owner changes it by tapping it on the camera screen; it is one short line, 30 characters at most. the app also saves each photo it sends to the phone's library, as taken and framed.
 
 ```
 multi-platform-broadcast <recipient> <image>...   send images

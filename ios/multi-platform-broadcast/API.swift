@@ -50,8 +50,8 @@ struct API {
     private struct PairResponse: Decodable { let device: String; let recipients: [String]; let photoOnly: [String]?; let imessage: [String]? }
     private struct RecipientsResponse: Decodable { let recipients: [String]; let photoOnly: [String]?; let imessage: [String]? }
     // images only, no text field. a photo goes either as its file or as the id the mac gave it at preview time
-    private struct SendRequest: Encodable { let to: String; let images: [OutgoingImage]; let photos: [String] }
-    private struct PreviewRequest: Encodable { let image: OutgoingImage }
+    private struct SendRequest: Encodable { let to: String; let images: [OutgoingImage]; let photos: [String]; let title: String }
+    private struct PreviewRequest: Encodable { let image: OutgoingImage; let title: String }
     private struct PreviewResponse: Decodable { let photo: String; let preview: String }
 
     /// the receiver's address. the simulator can be pointed at a test receiver with `-baseURL <url>`
@@ -85,25 +85,25 @@ struct API {
 
     /// uploads one photo. the mac keeps it for the sends that follow and answers with the
     /// travel log frame it will go out in
-    static func preview(_ image: OutgoingImage) async throws -> (photo: String, framed: UIImage) {
-        let body = try JSONEncoder().encode(PreviewRequest(image: image))
+    static func preview(_ image: OutgoingImage, title: String) async throws -> (photo: String, framed: UIImage, file: Data) {
+        let body = try JSONEncoder().encode(PreviewRequest(image: image, title: title))
         let data = try await signed("POST", "/preview", body: body)
         let response = try JSONDecoder().decode(PreviewResponse.self, from: data)
         guard let jpeg = Data(base64Encoded: response.preview), let framed = UIImage(data: jpeg) else { throw APIError.message("Bad preview") }
-        return (response.photo, framed)
+        return (response.photo, framed, jpeg)
     }
 
     /// sends one photo to one recipient: by its id if the mac already has it, uploading it otherwise
-    static func send(to: String, image: OutgoingImage, staged: String?) async throws {
+    static func send(to: String, image: OutgoingImage, staged: String?, title: String) async throws {
         if let staged {
             do {
-                _ = try await signed("POST", "/send", body: try JSONEncoder().encode(SendRequest(to: to, images: [], photos: [staged])))
+                _ = try await signed("POST", "/send", body: try JSONEncoder().encode(SendRequest(to: to, images: [], photos: [staged], title: title)))
                 return
             } catch APIError.message(let reason) where reason == "photo expired" {
                 // the mac cleared it (they last an hour): fall through and upload it again
             }
         }
-        _ = try await signed("POST", "/send", body: try JSONEncoder().encode(SendRequest(to: to, images: [image], photos: [])))
+        _ = try await signed("POST", "/send", body: try JSONEncoder().encode(SendRequest(to: to, images: [image], photos: [], title: title)))
     }
 
     private static func signed(_ method: String, _ path: String, body: Data?) async throws -> Data {
