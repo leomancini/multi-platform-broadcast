@@ -109,7 +109,8 @@ struct ShareView: View {
                         .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(sending || chosen.isEmpty || photos.isEmpty)
+                    // not `.disabled`, which would dim the whole button: it just doesn't take taps
+                    .allowsHitTesting(!(sending || chosen.isEmpty || photos.isEmpty))
                     .accessibilityLabel(failure == nil ? "Send" : "Try again")
 
                     Spacer()
