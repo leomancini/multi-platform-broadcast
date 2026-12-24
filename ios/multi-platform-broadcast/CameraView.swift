@@ -282,6 +282,9 @@ struct PressStyle: ButtonStyle {
             configuration.label
                 .foregroundStyle(.white)
                 .scaleEffect(configuration.isPressed ? 0.9 : 1)
+                // dimmed as one picture: dimmed piece by piece, the send button's ring stayed
+                // bright where the disc lies over it
+                .compositingGroup()
                 .opacity(configuration.isPressed ? 0.6 : enabled ? 1 : 0.4)
                 .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
         }
