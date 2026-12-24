@@ -67,7 +67,9 @@ function recipients() {
     const name = line.split('=')[0].trim().toLowerCase();
     const target = line.slice(line.indexOf('=') + 1).trim();
     const kind = (/^(telegram|wechat|whatsapp):/.exec(target) || [])[1] || 'imessage';
-    if (/^[a-z0-9][a-z0-9 _-]{0,40}$/.test(name)) list.push({ name, kind, photoOnly: true });   // everything is images only
+    // a wechat chat's own name, as wechat shows it, for the app to list instead of the short name
+    const label = kind === 'wechat' ? target.slice('wechat:'.length).trim().slice(0, 60) : '';
+    if (/^[a-z0-9][a-z0-9 _-]{0,40}$/.test(name)) list.push({ name, kind, label, photoOnly: true });   // everything is images only
   }
   return list;
 }
@@ -75,6 +77,7 @@ const recipientNames = () => recipients().map((r) => r.name);
 const photoOnlyNames = () => recipients().filter((r) => r.photoOnly).map((r) => r.name);
 // which app each name goes out over (imessage, telegram, wechat or whatsapp); the app groups its list by this
 const recipientKinds = () => Object.fromEntries(recipients().map((r) => [r.name, r.kind]));
+const recipientLabels = () => Object.fromEntries(recipients().filter((r) => r.label).map((r) => [r.name, r.label]));
 const imessageNames = () => recipients().filter((r) => r.kind === 'imessage').map((r) => r.name);   // the app marks these
 
 // ---------- signatures ----------
@@ -200,7 +203,7 @@ async function handlePair(req, res) {
   devices.push({ id, name, publicKey, paired: new Date().toISOString() });
   writeJSON(DEVICES, devices);
   log(`paired device ${id} (${name})`);
-  reply(res, 200, { device: id, recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds() });
+  reply(res, 200, { device: id, recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds(), labels: recipientLabels() });
 }
 
 // verifies the signature from the headers alone, before any body is read
@@ -364,7 +367,7 @@ function serve() {
 
       const auth = authenticate(req, urlPath);
       if (!auth) { log(`rejected unsigned/invalid ${req.method} ${urlPath}`); return deny(req, res); }
-      if (urlPath === '/recipients') { req.resume(); return reply(res, 200, { recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds() }); }
+      if (urlPath === '/recipients') { req.resume(); return reply(res, 200, { recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds(), labels: recipientLabels() }); }
       if (urlPath === '/stage') {
         if (!allow('previews', 30, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
         return handleStage(req, res, auth);

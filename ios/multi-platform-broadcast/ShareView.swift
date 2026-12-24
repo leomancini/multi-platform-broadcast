@@ -309,7 +309,7 @@ struct ShareView: View {
         var failed: [String] = []
         var reason = ""
         for (index, name) in targets.enumerated() {
-            progress = targets.count == 1 ? "Sending to \(name.sentenceCased)" : "Sending to \(name.sentenceCased) · \(index + 1) of \(targets.count)"
+            progress = targets.count == 1 ? "Sending to \(name.recipientLabel)" : "Sending to \(name.recipientLabel) · \(index + 1) of \(targets.count)"
             do {
                 for photo in photos {
                     guard let file = photo.framedFile else { throw APIError.message("Couldn't draw the frame") }
@@ -372,7 +372,7 @@ struct RecipientSheet: View {
                 ForEach(groups, id: \.title) { group in
                     Section(group.title) {
                         ForEach(group.names, id: \.self) { name in
-                            row(frogs.contains(name) ? "\(name.sentenceCased) \u{1F438}" : name.sentenceCased, checked: selected.contains(name)) {
+                            row(frogs.contains(name) ? "\(name.recipientLabel) \u{1F438}" : name.recipientLabel, checked: selected.contains(name)) {
                                 if selected.contains(name) { selected.remove(name) } else { selected.insert(name) }
                                 choseEveryone = selected.count == recipients.count
                             }
