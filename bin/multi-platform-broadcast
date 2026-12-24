@@ -179,6 +179,10 @@ if (( $# > 0 )); then
     # bottom 7pt of the photo (2.08% of its height), so that much spare black
     # is left under the bottom line of text
     shape=(); [[ $kind == person || $kind == chat ]] && shape=(both 1.3333 0.0208)
+    # whatsapp lays its "hd" badge and the message's time over the bottom of a
+    # photo (about 19pt, some 7% of its height), which landed on the place and
+    # weather line, so that much spare black goes under it. no height limit
+    [[ $kind == whatsapp ]] && shape=(both 0 0.075)
     "$FRAME" "$f" "$out" $shape 2>/dev/null || die "couldn't frame $f. nothing more sent."
     send "$out" || die "failed to send $f"
     echo "${rehearse:+rehearsed, not }sent ${f:t} to $who"

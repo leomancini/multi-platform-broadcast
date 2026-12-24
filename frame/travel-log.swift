@@ -133,7 +133,8 @@ let layout = a.count > 3 ? a[3] : "both"
 guard ["both", "below", "above", "two-below"].contains(layout) else { fail("layout must be both, below, above or two-below") }
 // optional 4th argument: the tallest the finished image may be, as height / width (1.3333 for the
 // 3:4 bubble messages shows). a photo that would make it taller is cropped, top and bottom evenly.
-let tallest: CGFloat? = a.count > 4 ? Double(a[4]).map { CGFloat($0) } : nil
+// 0 means no limit.
+let tallest: CGFloat? = a.count > 4 ? Double(a[4]).flatMap { $0 > 0 ? CGFloat($0) : nil } : nil
 let pw = CGFloat(photo.width)
 var ph = CGFloat(photo.height)
 // the photo's corners are made concentric with the rounded corners the chat app gives the whole
@@ -183,9 +184,12 @@ let topBand = band(topRows.count, outerTop, innerTop), bottomBand = band(bottomR
 let W = pw + pad * 2
 // optional 5th argument: the share of the finished height that the chat app hides at the bottom.
 // messages on ios lays a photo out at 3:4 and then covers the bottom 7pt of it (measured from
-// screenshots: 21px of 1011), so that much spare black goes under the bottom strip.
-let hiddenShare: CGFloat = a.count > 5 ? CGFloat(Double(a[5]) ?? 0) : 0
-let hidden = tallest.map { (W * $0 * hiddenShare).rounded(.up) } ?? 0
+// screenshots: 21px of 1011), so that much spare black goes under the bottom strip. whatsapp
+// lays its "hd" badge and the message's time over the bottom of a photo, so it gets a gap too;
+// with no height limit the gap is that share of whatever the finished height comes to.
+let hiddenShare: CGFloat = a.count > 5 ? min(max(CGFloat(Double(a[5]) ?? 0), 0), 0.5) : 0
+let hidden = tallest.map { (W * $0 * hiddenShare).rounded(.up) }
+  ?? ((topBand + ph + bottomBand) * hiddenShare / (1 - hiddenShare)).rounded(.up)
 if let tallest, topBand + ph + bottomBand + hidden > W * tallest {
   let keep = (W * tallest - topBand - bottomBand - hidden).rounded(.down)
   if let cropped = photo.cropping(to: CGRect(x: 0, y: ((ph - keep) / 2).rounded(), width: pw, height: keep)) { photo = cropped; ph = keep }
@@ -241,8 +245,9 @@ func drawCentred(_ r: Int, stripBottom: CGFloat, stripHeight: CGFloat) {
 }
 if tallest == nil && layout == "both" && topRows.count <= 1 && bottomRows.count <= 1 {
   // everywhere but messages: the strips are shown whole, so the text goes in their middle
+  // (above any gap left for what the chat app lays over the bottom)
   if let r = topRows.first { drawCentred(r, stripBottom: H - topBand, stripHeight: topBand) }
-  if let r = bottomRows.first { drawCentred(r, stripBottom: 0, stripHeight: bottomBand) }
+  if let r = bottomRows.first { drawCentred(r, stripBottom: hidden, stripHeight: bottomBand) }
 } else {
   // messages: gaps tuned by hand against its bubble, which hides part of the bottom strip
   draw(topRows, stripTop: H - (topRows.isEmpty ? 0 : outerTop))
