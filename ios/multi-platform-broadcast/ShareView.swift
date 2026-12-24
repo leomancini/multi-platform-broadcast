@@ -293,7 +293,6 @@ struct ShareView: View {
     private func share() async {
         let targets = chosen
         guard !targets.isEmpty, !photos.isEmpty else { return }
-        let everyone = targets.count == recipients.count
         sending = true
         failure = nil
         progress = "Getting ready"
@@ -363,7 +362,11 @@ struct RecipientSheet: View {
             .navigationTitle("Send to")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button { dismiss() } label: { Image(systemName: "checkmark") }
+                        .tint(.white)
+                        .accessibilityLabel("Done")
+                }
             }
         }
     }
@@ -375,7 +378,7 @@ struct RecipientSheet: View {
                 Spacer()
                 Image(systemName: checked ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
-                    .foregroundStyle(checked ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(checked ? Color.white : Color.secondary)
             }
             .contentShape(Rectangle())
         }
