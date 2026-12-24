@@ -151,7 +151,8 @@ struct ShareView: View {
             .frame(width: space.size.width, height: space.size.height)
         }
         .sheet(isPresented: $choosing) {
-            RecipientSheet(recipients: recipients, frogs: Set(UserDefaults.standard.stringArray(forKey: "imessage") ?? []), selected: $selected, choseEveryone: $choseEveryone)
+            RecipientSheet(recipients: recipients, frogs: Set(UserDefaults.standard.stringArray(forKey: "imessage") ?? []),
+                           kinds: (UserDefaults.standard.dictionary(forKey: "kinds") as? [String: String]) ?? [:], selected: $selected, choseEveryone: $choseEveryone)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -308,7 +309,7 @@ struct ShareView: View {
         var failed: [String] = []
         var reason = ""
         for (index, name) in targets.enumerated() {
-            progress = targets.count == 1 ? "Sending to \(name)" : "Sending to \(name) · \(index + 1) of \(targets.count)"
+            progress = targets.count == 1 ? "Sending to \(name.sentenceCased)" : "Sending to \(name.sentenceCased) · \(index + 1) of \(targets.count)"
             do {
                 for photo in photos {
                     guard let file = photo.framedFile else { throw APIError.message("Couldn't draw the frame") }
@@ -340,6 +341,21 @@ struct ShareView: View {
 struct RecipientSheet: View {
     let recipients: [String]
     let frogs: Set<String>        // the ones that go out over imessage
+    let kinds: [String: String]   // the app each name goes out over, as the mac names it
+
+    /// the list in groups, one for each app, in a fixed order; a mac that doesn't say which app
+    /// each name uses still marks the imessage ones, and the rest go under "Other"
+    private var groups: [(title: String, names: [String])] {
+        let titles = [("imessage", "iMessage"), ("whatsapp", "WhatsApp"), ("telegram", "Telegram"), ("wechat", "WeChat"), ("other", "Other")]
+        func kind(_ name: String) -> String {
+            let said = kinds[name] ?? (frogs.contains(name) ? "imessage" : "other")
+            return titles.contains { $0.0 == said } ? said : "other"
+        }
+        return titles.compactMap { key, title in
+            let names = recipients.filter { kind($0) == key }
+            return names.isEmpty ? nil : (title, names)
+        }
+    }
     @Binding var selected: Set<String>
     @Binding var choseEveryone: Bool
     @Environment(\.dismiss) private var dismiss
@@ -353,11 +369,13 @@ struct RecipientSheet: View {
                         choseEveryone = selected.count == recipients.count
                     }
                 }
-                Section {
-                    ForEach(recipients, id: \.self) { name in
-                        row(frogs.contains(name) ? "\(name) \u{1F438}" : name, checked: selected.contains(name)) {
-                            if selected.contains(name) { selected.remove(name) } else { selected.insert(name) }
-                            choseEveryone = selected.count == recipients.count
+                ForEach(groups, id: \.title) { group in
+                    Section(group.title) {
+                        ForEach(group.names, id: \.self) { name in
+                            row(frogs.contains(name) ? "\(name.sentenceCased) \u{1F438}" : name.sentenceCased, checked: selected.contains(name)) {
+                                if selected.contains(name) { selected.remove(name) } else { selected.insert(name) }
+                                choseEveryone = selected.count == recipients.count
+                            }
                         }
                     }
                 }

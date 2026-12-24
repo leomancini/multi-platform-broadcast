@@ -47,8 +47,8 @@ struct API {
     }
 
     private struct PairRequest: Encodable { let code: String; let publicKey: String; let name: String }
-    private struct PairResponse: Decodable { let device: String; let recipients: [String]; let photoOnly: [String]?; let imessage: [String]? }
-    private struct RecipientsResponse: Decodable { let recipients: [String]; let photoOnly: [String]?; let imessage: [String]? }
+    private struct PairResponse: Decodable { let device: String; let recipients: [String]; let photoOnly: [String]?; let imessage: [String]?; let kinds: [String: String]? }
+    private struct RecipientsResponse: Decodable { let recipients: [String]; let photoOnly: [String]?; let imessage: [String]?; let kinds: [String: String]? }
     // images only, no text field. a photo goes either as its file or as the id the mac gave it when
     // it was staged. `framed` tells the mac the phone has drawn the frame already
     private struct SendRequest: Encodable { let to: String; let images: [OutgoingImage]; let photos: [String]; let framed: Bool }
@@ -71,6 +71,7 @@ struct API {
         let response = try JSONDecoder().decode(PairResponse.self, from: data)
         UserDefaults.standard.set(response.photoOnly ?? [], forKey: "photoOnly")
         UserDefaults.standard.set(response.imessage ?? [], forKey: "imessage")
+        UserDefaults.standard.set(response.kinds ?? [:], forKey: "kinds")
         deviceID = response.device
         return response.recipients
     }
@@ -81,6 +82,7 @@ struct API {
         let response = try JSONDecoder().decode(RecipientsResponse.self, from: data)
         UserDefaults.standard.set(response.recipients, forKey: "recipients")
         UserDefaults.standard.set(response.imessage ?? [], forKey: "imessage")
+        UserDefaults.standard.set(response.kinds ?? [:], forKey: "kinds")
         return response.recipients
     }
 

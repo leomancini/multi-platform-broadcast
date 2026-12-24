@@ -73,6 +73,8 @@ function recipients() {
 }
 const recipientNames = () => recipients().map((r) => r.name);
 const photoOnlyNames = () => recipients().filter((r) => r.photoOnly).map((r) => r.name);
+// which app each name goes out over (imessage, telegram, wechat or whatsapp); the app groups its list by this
+const recipientKinds = () => Object.fromEntries(recipients().map((r) => [r.name, r.kind]));
 const imessageNames = () => recipients().filter((r) => r.kind === 'imessage').map((r) => r.name);   // the app marks these
 
 // ---------- signatures ----------
@@ -198,7 +200,7 @@ async function handlePair(req, res) {
   devices.push({ id, name, publicKey, paired: new Date().toISOString() });
   writeJSON(DEVICES, devices);
   log(`paired device ${id} (${name})`);
-  reply(res, 200, { device: id, recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames() });
+  reply(res, 200, { device: id, recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds() });
 }
 
 // verifies the signature from the headers alone, before any body is read
@@ -362,7 +364,7 @@ function serve() {
 
       const auth = authenticate(req, urlPath);
       if (!auth) { log(`rejected unsigned/invalid ${req.method} ${urlPath}`); return deny(req, res); }
-      if (urlPath === '/recipients') { req.resume(); return reply(res, 200, { recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames() }); }
+      if (urlPath === '/recipients') { req.resume(); return reply(res, 200, { recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames(), kinds: recipientKinds() }); }
       if (urlPath === '/stage') {
         if (!allow('previews', 30, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
         return handleStage(req, res, auth);
