@@ -122,6 +122,7 @@ struct CameraView: View {
                             }
                         }
                     controls
+                        .opacity(drafts == nil ? 1 : 0)   // the send screen's buttons take their place
                         .padding(.horizontal, 36)
                         .frame(height: Self.controlsHeight)
                 }
@@ -133,7 +134,7 @@ struct CameraView: View {
     @ViewBuilder private func viewfinder(_ metrics: FrameMetrics) -> some View {
         switch camera.access {
         case .allowed, .unknown:
-            CameraPreview(session: camera.session, radius: metrics.radius, hairline: metrics.hairline, frozen: overCamera)
+            CameraPreview(session: camera.session, radius: metrics.radius, hairline: metrics.hairline, frozen: overCamera, camera: camera.cameraChanges)
                 // the shutter: the picture goes black at the instant of exposure and comes straight back,
                 // as the system camera's does
                 .overlay { Color.black.opacity(blink ? 1 : 0).allowsHitTesting(false) }

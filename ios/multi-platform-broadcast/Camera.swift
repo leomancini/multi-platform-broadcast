@@ -14,6 +14,8 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
     @Published var capturing = false
     /// goes up by one at the instant each photo is exposed, for the viewfinder's shutter blink
     @Published var shutterCount = 0
+    /// goes up each time the session changes camera, so the viewfinder can set itself upright again
+    @Published var cameraChanges = 0
     /// where the phone is and the weather there, worded as the travel log frame words them
     @Published var place: String?
     @Published var weather: String?
@@ -104,6 +106,11 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
             self.session.beginConfiguration()
             self.use(self.position == .back ? .front : .back)
             self.session.commitConfiguration()
+            // a new camera means new connections, which start out with their own idea of which way is up
+            if let connection = self.output.connection(with: .video), connection.isVideoRotationAngleSupported(Self.portrait) {
+                connection.videoRotationAngle = Self.portrait
+            }
+            DispatchQueue.main.async { self.cameraChanges += 1 }
         }
     }
 
@@ -250,6 +257,8 @@ struct CameraPreview: UIViewRepresentable {
     var hairline: CGFloat = 0
     /// holds the picture still on the frame it was showing, as when the shutter has just been pressed
     var frozen = false
+    /// changes when the session switches camera
+    var camera = 0
 
     /// the video, and over it the frame's hairline of white just inside the edge. the hairline is
     /// overlay-blended with the picture, which swiftui's blend mode can't do over live video, so
@@ -306,5 +315,14 @@ struct CameraPreview: UIViewRepresentable {
         view.radius = radius
         view.hairline = hairline
         view.frozen = frozen
+        if context.coordinator.camera != camera {
+            // the other camera's picture arrives on a new connection: turn that one upright too
+            context.coordinator.camera = camera
+            view.setNeedsLayout()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { view.setNeedsLayout() }
+        }
     }
+
+    final class Coordinator { var camera = 0 }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 }
