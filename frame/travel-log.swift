@@ -158,12 +158,14 @@ guard ["both", "below", "above", "two-below"].contains(layout) else { fail("layo
 // 3:4 bubble messages shows). a photo that would make it taller is cropped, top and bottom evenly.
 // 0 means no limit.
 let tallest: CGFloat? = a.count > 4 ? Double(a[4]).flatMap { $0 > 0 ? CGFloat($0) : nil } : nil
-// the photo is always exactly square: the middle of it, cropped evenly from the long sides. the
-// phone's camera shows the same square (ios/multi-platform-broadcast/TravelLog.swift), so what is
-// framed there is what is sent, on every channel
+// the frame is always as tall as chat apps show whole (see standardHeight below), and the photo
+// is the middle of the picture, cropped to fill it; the phone's camera shows the same crop
+// (ios/multi-platform-broadcast/TravelLog.swift). a photo wider than that shape is narrowed here
+// to a little taller than it ever needs to be (the strips of text decide exactly how tall), and
+// the height is trimmed to fit further down
 do {
-  let side = min(photo.width, photo.height)
-  if photo.width != photo.height, let square = photo.cropping(to: CGRect(x: (photo.width - side) / 2, y: (photo.height - side) / 2, width: side, height: side)) { photo = square }
+  let width = (Double(photo.height) / 1.25).rounded(.down)
+  if Double(photo.width) > width, let narrowed = photo.cropping(to: CGRect(x: ((Double(photo.width) - width) / 2).rounded(), y: 0, width: width, height: Double(photo.height))) { photo = narrowed }
 }
 let pw = CGFloat(photo.width)
 var ph = CGFloat(photo.height)
@@ -224,8 +226,8 @@ let W = pw + pad * 2
 let hiddenShare: CGFloat = a.count > 5 ? min(max(CGFloat(Double(a[5]) ?? 0), 0), 0.5) : 0
 let hidden = tallest.map { (W * $0 * hiddenShare).rounded(.up) }
   ?? ((topBand + ph + bottomBand) * hiddenShare / (1 - hiddenShare)).rounded(.up)
-// messages shows a photo no taller than 3:4 and hides the bottom 2.08% of that. with a square
-// photo the frame is well inside that, so this never crops; it stays as a guard. the gap an app
+// messages shows a photo no taller than 3:4 and hides the bottom 2.08% of that; the frame is
+// exactly that tall, and the photo is trimmed top and bottom to make it so. the gap an app
 // needs (messages, whatsapp) is added underneath, which changes the image's height, not the photo
 let standardHeight = (W * 1.3333 * (1 - 0.0208)).rounded(.down)
 if topBand + ph + bottomBand > standardHeight {

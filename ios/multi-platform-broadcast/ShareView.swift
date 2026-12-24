@@ -260,31 +260,30 @@ struct ShareView: View {
     }
 
     /// the framed photo as a jpeg, 2400 pixels wide: the same view the screen shows, drawn larger,
-    /// around the middle square of the photo at full quality
+    /// around the middle of the photo at full quality
     @MainActor private func drawnFrame(_ photo: DraftPhoto) -> Data? {
         let rows = photo.caption.rows
         let metrics = FrameMetrics(width: 600, rows: rows)
         let scale: CGFloat = 4
         let full = photo.fromCamera ? photo.plain : (Data(base64Encoded: photo.payload.data).flatMap(UIImage.init(data:)) ?? photo.plain)
-        let square = Self.middleSquare(of: full, pixels: (metrics.photoWidth * scale).rounded())
+        let middle = Self.middle(of: full, pixels: CGSize(width: (metrics.photoWidth * scale).rounded(), height: (metrics.photoHeight * scale).rounded()))
         let renderer = ImageRenderer(content: TravelLogFrame(metrics: metrics, rows: rows) {
-            Image(uiImage: square).resizable().scaledToFill()
+            Image(uiImage: middle).resizable().scaledToFill()
         })
         renderer.scale = scale
         renderer.isOpaque = true
         return renderer.uiImage?.jpegData(compressionQuality: 0.92)
     }
 
-    /// the middle square of a photo, upright, scaled to that many pixels a side
-    private static func middleSquare(of image: UIImage, pixels: CGFloat) -> UIImage {
-        let side = min(image.size.width, image.size.height)
+    /// the middle of a photo, upright, filling a picture of that many pixels
+    private static func middle(of image: UIImage, pixels: CGSize) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        return UIGraphicsImageRenderer(size: CGSize(width: pixels, height: pixels), format: format).image { _ in
-            let fit = pixels / side
-            image.draw(in: CGRect(x: (side - image.size.width) / 2 * fit, y: (side - image.size.height) / 2 * fit,
-                                  width: image.size.width * fit, height: image.size.height * fit))
+        return UIGraphicsImageRenderer(size: pixels, format: format).image { _ in
+            let fit = max(pixels.width / image.size.width, pixels.height / image.size.height)
+            let drawn = CGSize(width: image.size.width * fit, height: image.size.height * fit)
+            image.draw(in: CGRect(x: (pixels.width - drawn.width) / 2, y: (pixels.height - drawn.height) / 2, width: drawn.width, height: drawn.height))
         }
     }
 

@@ -175,9 +175,9 @@ if (( $# > 0 )); then
     # exif data (date, place, weather). the title is "Leo's Travel Log" unless
     # TRAVEL_LOG_TITLE is set (the phone app sets it; 30 characters at most)
     out="$run/${f:t:r}.jpg"
-    # the frame tool crops every photo to a square, on every channel, as the
-    # phone's camera shows it. messages shows photos in a bubble no taller
-    # than 3:4, which the frame is inside, and hides the bottom 7pt of the
+    # the frame tool crops every photo to fill a 3:4 frame, on every channel,
+    # as the phone's camera shows it. messages shows photos in a bubble no
+    # taller than 3:4, which the frame just fits, and hides the bottom 7pt of the
     # photo (2.08% of its height), so that much spare black is left under the
     # bottom line of text
     if (( $#framed )); then

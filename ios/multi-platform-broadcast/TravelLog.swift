@@ -179,8 +179,10 @@ struct FrameMetrics {
         // a line of text with room around it: 4.407 and 4.4 text sizes tall
         topBand = s * (1.5 + 1.55 + 0.65 + 0.707)
         bottomBand = rows.count > 1 ? s * (1.5 + 1.55 + 0.85 + 0.5) : pad
-        // the photo is always exactly square: the middle square of what the camera took
-        photoHeight = photoWidth
+        // the frame is as tall as chat apps show whole: messages lays a photo out no taller than 3:4
+        // and hides the bottom 2.08% of that, so the frame stops there and the photo, the middle of
+        // what the camera took, gets all the height the two strips of text leave
+        photoHeight = (width * 1.3333 * (1 - 0.0208)).rounded(.down) - topBand - bottomBand
     }
 
     /// the widest the frame can be drawn inside that space
