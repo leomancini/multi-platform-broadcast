@@ -61,34 +61,49 @@ struct ShareView: View {
                     .padding(.bottom, 6)
                 }
 
-                VStack(spacing: 8) {
-                    HStack(spacing: 12) {
-                        Button { onClose(nil) } label: {
-                            Image(systemName: "xmark")
-                                .font(.body.weight(.semibold))
-                                .frame(width: 50, height: 50)
-                                .background(.white.opacity(0.14), in: Circle())
-                        }
-                        .tint(.white)
-                        .disabled(sending)
-                        .accessibilityLabel("Discard")
-
-                        Button {
-                            Task { await share() }
-                        } label: {
-                            Group {
-                                if sending { ProgressView().tint(.black) } else { Label(failure == nil ? "Send" : "Try again", systemImage: "paperplane.fill").font(.headline) }
-                            }
-                            .foregroundStyle(.black)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 50)
-                            .background(.white.opacity(sending || chosen.isEmpty ? 0.35 : 1), in: Capsule())
-                            .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(sending || chosen.isEmpty)
+                // laid out like the camera's strip: discard where the photo library button was, and a
+                // round send button where the shutter was
+                HStack {
+                    Button { onClose(nil) } label: {
+                        Image(systemName: "xmark")
+                            .font(.title3.weight(.semibold))
+                            .frame(width: 54, height: 54)
+                            .background(.white.opacity(0.14), in: Circle())
                     }
+                    .tint(.white)
+                    .disabled(sending)
+                    .accessibilityLabel("Discard")
 
+                    Spacer()
+
+                    Button {
+                        Task { await share() }
+                    } label: {
+                        Group {
+                            if sending {
+                                ProgressView().tint(.black)
+                            } else {
+                                Image(systemName: failure == nil ? "paperplane.fill" : "arrow.clockwise").font(.title.weight(.semibold))
+                            }
+                        }
+                        .foregroundStyle(.black)
+                        .frame(width: 74, height: 74)
+                        .background(.white.opacity(sending || chosen.isEmpty ? 0.35 : 1), in: Circle())
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(sending || chosen.isEmpty)
+                    .accessibilityLabel(failure == nil ? "Send" : "Try again")
+
+                    Spacer()
+
+                    Color.clear.frame(width: 54, height: 54)
+                }
+                .padding(.horizontal, 36)
+                .frame(maxWidth: .infinity)
+                .frame(height: CameraView.controlsHeight)
+                .overlay(alignment: .bottom) {
+                    // who it goes to, under the send button; tapping it opens the list
                     Button {
                         failure = nil
                         choosing = true
@@ -99,16 +114,14 @@ struct ShareView: View {
                         }
                         .font(.subheadline)
                         .foregroundStyle(chosen.isEmpty && !sending ? .orange : .secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, 24)
+                        .padding(.vertical, 6)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(sending)
+                    .offset(y: 16)
                 }
-                .padding(.horizontal, 24)
-                .frame(maxWidth: .infinity)
-                .frame(height: CameraView.controlsHeight)
             }
             .frame(width: space.size.width, height: space.size.height)
         }
