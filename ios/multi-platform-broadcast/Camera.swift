@@ -16,6 +16,8 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
     @Published var shutterCount = 0
     /// goes up each time the session changes camera, so the viewfinder can set itself upright again
     @Published var cameraChanges = 0
+    /// between cameras: the viewfinder is dark
+    @Published var switching = false
     /// the camera in use, for the viewfinder to ask which way up its picture goes
     @Published var device: AVCaptureDevice?
     /// how far the viewfinder turns the camera's picture to stand it upright; the photo is turned the same
@@ -108,7 +110,11 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
     }
 
     func flip() {
-        queue.async {
+        // the picture fades out first and comes back once the other camera's is the right way up,
+        // so the moment in between, when it arrives turned and jumps, isn't seen
+        guard !switching else { return }
+        switching = true
+        queue.asyncAfter(deadline: .now() + 0.14) {
             self.session.beginConfiguration()
             self.use(self.position == .back ? .front : .back)
             self.session.commitConfiguration()
@@ -120,6 +126,7 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
             DispatchQueue.main.async {
                 self.device = device
                 self.cameraChanges += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { self.switching = false }
             }
         }
     }
@@ -271,6 +278,7 @@ struct CameraPreview: UIViewRepresentable {
     var camera = 0
     var device: AVCaptureDevice?
     var onAngle: (CGFloat) -> Void = { _ in }
+    var hidden = false
 
     /// the video, and over it the frame's hairline of white just inside the edge. the hairline is
     /// overlay-blended with the picture, which swiftui's blend mode can't do over live video, so
@@ -280,6 +288,16 @@ struct CameraPreview: UIViewRepresentable {
         let edge = CAShapeLayer()
         var radius: CGFloat = 0 { didSet { setNeedsLayout() } }
         var hairline: CGFloat = 0 { didSet { setNeedsLayout() } }
+        /// fades the picture out and back in
+        var covered = false {
+            didSet {
+                guard covered != oldValue else { return }
+                CATransaction.begin()
+                CATransaction.setAnimationDuration(covered ? 0.12 : 0.25)
+                video.opacity = covered ? 0 : 1
+                CATransaction.commit()
+            }
+        }
         var frozen = false { didSet { if frozen != oldValue { video.connection?.isEnabled = !frozen } } }
         /// the camera whose picture is showing. the system says how far each camera's picture has to
         /// be turned to sit upright on this screen, and the two cameras don't agree, so it is asked
@@ -354,6 +372,7 @@ struct CameraPreview: UIViewRepresentable {
         view.hairline = hairline
         view.frozen = frozen
         view.onAngle = onAngle
+        view.covered = hidden
         view.device = device
         if context.coordinator.camera != camera {
             // the other camera's picture arrives on a new connection: turn that one upright too
