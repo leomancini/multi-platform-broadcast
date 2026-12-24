@@ -98,7 +98,7 @@ struct ShareView: View {
                             // a spinner while the photo is on its way or going out; the icon springs in when it can be sent
                             ZStack {
                                 if sending || photos.isEmpty {
-                                    ProgressView().tint(.black).transition(.opacity)
+                                    ProgressView().controlSize(.large).tint(.black).transition(.opacity)
                                 } else {
                                     Image(systemName: failure == nil ? "paperplane.fill" : "arrow.clockwise").font(.title.weight(.semibold))
                                         // with no one to send it to, only the icon greys out
