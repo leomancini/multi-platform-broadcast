@@ -28,8 +28,8 @@ struct API {
     }
 
     private struct PairRequest: Encodable { let code: String; let publicKey: String; let name: String }
-    private struct PairResponse: Decodable { let device: String; let recipients: [String]; let photoOnly: [String]? }
-    private struct RecipientsResponse: Decodable { let recipients: [String]; let photoOnly: [String]? }
+    private struct PairResponse: Decodable { let device: String; let recipients: [String]; let photoOnly: [String]?; let imessage: [String]? }
+    private struct RecipientsResponse: Decodable { let recipients: [String]; let photoOnly: [String]?; let imessage: [String]? }
     // images only, no text field. a photo goes either as its file or as the id the mac gave it at preview time
     private struct SendRequest: Encodable { let to: String; let images: [OutgoingImage]; let photos: [String] }
     private struct PreviewRequest: Encodable { let image: OutgoingImage }
@@ -50,15 +50,18 @@ struct API {
         let data = try await request("POST", "/pair", body: body, key: key, device: "")
         let response = try JSONDecoder().decode(PairResponse.self, from: data)
         UserDefaults.standard.set(response.photoOnly ?? [], forKey: "photoOnly")
+        UserDefaults.standard.set(response.imessage ?? [], forKey: "imessage")
         deviceID = response.device
         return response.recipients
     }
 
-    /// names, plus the subset that only accepts photos (wechat: text is never sent there)
-    static func recipients() async throws -> (names: [String], photoOnly: [String]) {
+    /// the saved names, which are also stored for the next launch along with the ones that go out over imessage
+    static func recipients() async throws -> [String] {
         let data = try await signed("GET", "/recipients", body: nil)
         let response = try JSONDecoder().decode(RecipientsResponse.self, from: data)
-        return (response.recipients, response.photoOnly ?? [])
+        UserDefaults.standard.set(response.recipients, forKey: "recipients")
+        UserDefaults.standard.set(response.imessage ?? [], forKey: "imessage")
+        return response.recipients
     }
 
     /// uploads one photo. the mac keeps it for the sends that follow and answers with the

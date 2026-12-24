@@ -66,12 +66,14 @@ function recipients() {
     if (/^\s*(#|$)/.test(line) || !line.includes('=')) continue;
     const name = line.split('=')[0].trim().toLowerCase();
     const target = line.slice(line.indexOf('=') + 1).trim();
-    if (/^[a-z0-9][a-z0-9 _-]{0,40}$/.test(name)) list.push({ name, photoOnly: true });   // everything is images only
+    const kind = (/^(telegram|wechat|whatsapp):/.exec(target) || [])[1] || 'imessage';
+    if (/^[a-z0-9][a-z0-9 _-]{0,40}$/.test(name)) list.push({ name, kind, photoOnly: true });   // everything is images only
   }
   return list;
 }
 const recipientNames = () => recipients().map((r) => r.name);
 const photoOnlyNames = () => recipients().filter((r) => r.photoOnly).map((r) => r.name);
+const imessageNames = () => recipients().filter((r) => r.kind === 'imessage').map((r) => r.name);   // the app marks these
 
 // ---------- signatures ----------
 
@@ -196,7 +198,7 @@ async function handlePair(req, res) {
   devices.push({ id, name, publicKey, paired: new Date().toISOString() });
   writeJSON(DEVICES, devices);
   log(`paired device ${id} (${name})`);
-  reply(res, 200, { device: id, recipients: recipientNames(), photoOnly: photoOnlyNames() });
+  reply(res, 200, { device: id, recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames() });
 }
 
 // verifies the signature from the headers alone, before any body is read
@@ -334,7 +336,7 @@ function serve() {
 
       const auth = authenticate(req, urlPath);
       if (!auth) { log(`rejected unsigned/invalid ${req.method} ${urlPath}`); return deny(req, res); }
-      if (urlPath === '/recipients') { req.resume(); return reply(res, 200, { recipients: recipientNames(), photoOnly: photoOnlyNames() }); }
+      if (urlPath === '/recipients') { req.resume(); return reply(res, 200, { recipients: recipientNames(), photoOnly: photoOnlyNames(), imessage: imessageNames() }); }
       if (urlPath === '/preview') {
         if (!allow('previews', 30, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
         return handlePreview(req, res, auth);

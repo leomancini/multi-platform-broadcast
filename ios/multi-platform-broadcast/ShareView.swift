@@ -3,14 +3,16 @@ import SwiftUI
 /// a photo on its way out: the file to send, and what is known about it so far
 struct DraftPhoto: Identifiable {
     let id = UUID()
-    let plain: UIImage            // the photo as taken, shown until the frame arrives
+    let plain: UIImage            // the photo as taken
+    let caption: FrameCaption     // the frame's words, as far as the phone can tell them
     let payload: OutgoingImage
     var framed: UIImage?          // the travel log frame, as the mac drew it
     var staged: String?           // the mac's id for the uploaded file
-    var previewFailed = false
 }
 
-/// shows the photo in its travel log frame, who it will go to, and the share button.
+/// shows the photo in its travel log frame, who it will go to, and the share button. the frame
+/// is drawn on the phone straight away, as the camera showed it, and gives way to the mac's own
+/// drawing of it when that arrives.
 /// everyone is selected to begin with; the line under the button opens the list to uncheck people.
 struct ShareView: View {
     @State var photos: [DraftPhoto]
@@ -32,7 +34,7 @@ struct ShareView: View {
                 Button { onClose(nil) } label: {
                     Image(systemName: "xmark")
                         .font(.body.weight(.semibold))
-                        .frame(width: 40, height: 40)
+                        .frame(width: 36, height: 36)
                         .background(.white.opacity(0.14), in: Circle())
                 }
                 .tint(.white)
@@ -44,7 +46,7 @@ struct ShareView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .frame(height: 52)
+            .frame(height: CameraView.barHeight)
 
             TabView(selection: $page) {
                 ForEach(photos) { photo in
@@ -92,11 +94,11 @@ struct ShareView: View {
                 .disabled(sending)
             }
             .padding(.horizontal, 24)
-            .padding(.top, 14)
-            .padding(.bottom, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
         }
         .sheet(isPresented: $choosing) {
-            RecipientSheet(recipients: recipients, selected: $selected, choseEveryone: $choseEveryone)
+            RecipientSheet(recipients: recipients, frogs: Set(UserDefaults.standard.stringArray(forKey: "imessage") ?? []), selected: $selected, choseEveryone: $choseEveryone)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
@@ -132,59 +134,44 @@ struct ShareView: View {
         return "sharing with \(names[0]), \(names[1]) and \(names.count - 2) more"
     }
 
+    /// full width, in the same place the camera showed it; narrower only if the photo is too tall to fit
     private func preview(_ photo: DraftPhoto) -> some View {
-        // chat apps round the corners of a photo by about 7% of its width; the frame is drawn to sit inside that
         GeometryReader { space in
-            let image = photo.framed ?? photo.plain
-            let fit = min(space.size.width / image.size.width, space.size.height / image.size.height)
-            let width = image.size.width * fit
-            ZStack {
-                Image(uiImage: image)
-                    .resizable()
-                    .frame(width: width, height: image.size.height * fit)
-                    .clipShape(RoundedRectangle(cornerRadius: width * 0.0707, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: width * 0.0707, style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 1)
-                    }
-                    .opacity(photo.framed == nil && !photo.previewFailed ? 0.45 : 1)
-                if photo.framed == nil {
-                    if photo.previewFailed {
-                        Text("couldn't load the frame preview. it will still be framed when shared")
-                            .font(.footnote.weight(.medium))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 14).padding(.vertical, 10)
-                            .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
-                            .padding(28)
-                    } else {
-                        ProgressView().controlSize(.large)
+            Group {
+                if let framed = photo.framed {
+                    let width = min(space.size.width, (space.size.height * framed.size.width / framed.size.height).rounded(.down))
+                    Image(uiImage: framed)
+                        .resizable()
+                        .frame(width: width, height: width * framed.size.height / framed.size.width)
+                } else {
+                    let rows = photo.caption.rows
+                    TravelLogFrame(metrics: .fitting(space.size, aspect: photo.plain.size.height / photo.plain.size.width, rows: rows), rows: rows) {
+                        Image(uiImage: photo.plain).resizable().scaledToFill()
                     }
                 }
             }
-            .frame(width: space.size.width, height: space.size.height)
-            .animation(.easeInOut(duration: 0.25), value: photo.framed != nil)
+            .frame(width: space.size.width, height: space.size.height, alignment: .top)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
     }
 
     private func loadPreviews() async {
+        #if DEBUG && targetEnvironment(simulator)
+        if UserDefaults.standard.bool(forKey: "demoLocal") { return }   // keep the phone's own drawing on screen
+        #endif
         for photo in photos where photo.framed == nil {
             let result = try? await API.preview(photo.payload)
             guard let index = photos.firstIndex(where: { $0.id == photo.id }) else { continue }
             if let result {
                 photos[index].framed = result.framed
                 photos[index].staged = result.photo
-            } else {
-                photos[index].previewFailed = true
             }
         }
     }
 
     private func refreshRecipients() async {
-        guard let result = try? await API.recipients() else { return }
-        UserDefaults.standard.set(result.names, forKey: "recipients")
-        recipients = result.names
-        selected = choseEveryone ? Set(result.names) : selected.intersection(result.names)
+        guard let names = try? await API.recipients() else { return }
+        recipients = names
+        selected = choseEveryone ? Set(names) : selected.intersection(names)
     }
 
     /// sends every photo to each selected recipient, and to no one else. if some fail, they stay
@@ -230,6 +217,7 @@ struct ShareView: View {
 /// the list of who to share with. everyone starts checked; tap a name to leave it out.
 struct RecipientSheet: View {
     let recipients: [String]
+    let frogs: Set<String>        // the ones that go out over imessage
     @Binding var selected: Set<String>
     @Binding var choseEveryone: Bool
     @Environment(\.dismiss) private var dismiss
@@ -245,7 +233,7 @@ struct RecipientSheet: View {
                 }
                 Section {
                     ForEach(recipients, id: \.self) { name in
-                        row(name, checked: selected.contains(name)) {
+                        row(frogs.contains(name) ? "\(name) \u{1F438}" : name, checked: selected.contains(name)) {
                             if selected.contains(name) { selected.remove(name) } else { selected.insert(name) }
                             choseEveryone = selected.count == recipients.count
                         }

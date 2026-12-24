@@ -12,6 +12,9 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
     let session = AVCaptureSession()
     @Published var access: Access = .unknown
     @Published var capturing = false
+    /// where the phone is and the weather there, worded as the travel log frame words them
+    @Published var place: String?
+    @Published var weather: String?
 
     private let queue = DispatchQueue(label: "gd.leo.multi-platform-broadcast.camera")
     private let output = AVCapturePhotoOutput()
@@ -22,6 +25,9 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
     private let locations = CLLocationManager()
     private var location: CLLocation?
     private var completion: ((Data?) -> Void)?
+    private var placedAt: CLLocation?
+    private var weatherAt: Date?
+    private var lookingUp = false
 
     override init() {
         super.init()
@@ -130,6 +136,25 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations found: [CLLocation]) {
         if let latest = found.last { location = latest }
+        refreshCaption()
+    }
+
+    /// looks the place up again after moving a block or so, and the weather every quarter of an hour
+    func refreshCaption() {
+        guard let here = location, !lookingUp else { return }
+        let moved = placedAt.map { $0.distance(from: here) > 150 } ?? true
+        let stale = weatherAt.map { Date().timeIntervalSince($0) > 900 } ?? true
+        guard moved || stale else { return }
+        lookingUp = true
+        Task { @MainActor in
+            if moved {
+                if let found = await TravelLog.place(at: here.coordinate) { self.place = found.name }
+                self.placedAt = here
+            }
+            if let now = await TravelLog.weather(at: here.coordinate, on: Date()) { self.weather = now }
+            self.weatherAt = Date()
+            self.lookingUp = false
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}

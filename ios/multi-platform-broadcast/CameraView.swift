@@ -2,8 +2,9 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// the first screen: a camera, with a button to choose photos from the library instead.
-/// either way the photo goes on to the share screen.
+/// the first screen: the camera, already inside the travel log frame the photo will go out in,
+/// with a button to choose photos from the library instead. either way the photo goes on to
+/// the share screen.
 struct CameraView: View {
     @StateObject private var camera = CameraModel()
     @Environment(\.scenePhase) private var scenePhase
@@ -16,6 +17,10 @@ struct CameraView: View {
     struct Notice: Equatable { let text: String; let good: Bool }
 
     private static let allowedExtensions: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp", "tiff"]
+    /// both screens keep the frame in the same place, under a bar this tall
+    static let barHeight: CGFloat = 44
+    /// the camera's photos are 3 wide by 4 tall
+    private static let aspect: CGFloat = 4.0 / 3.0
 
     var body: some View {
         ZStack {
@@ -26,13 +31,11 @@ struct CameraView: View {
                     picks = []
                     if let result { show(Notice(text: result, good: true)) }
                 }
-                .transition(.opacity)
             } else {
                 cameraScreen
             }
         }
         .preferredColorScheme(.dark)
-        .animation(.easeInOut(duration: 0.2), value: drafts == nil)
         .onChange(of: drafts == nil) { _, showingCamera in
             if showingCamera { camera.start() } else { camera.stop() }
         }
@@ -44,11 +47,14 @@ struct CameraView: View {
         }
         .task {
             camera.start()
-            await refreshRecipients()
+            _ = try? await API.recipients()
             #if DEBUG && targetEnvironment(simulator)
-            // simulator testing only: `simctl launch <sim> gd.leo.multi-platform-broadcast -demoPhoto /path/on/the/mac.jpg`
+            // simulator testing only: `simctl launch <sim> gd.leo.multi-platform-broadcast -demoPhoto /path/on/the/mac.jpg`,
+            // and `-demoPlace`, `-demoWeather` to fill the camera's caption
+            camera.place = UserDefaults.standard.string(forKey: "demoPlace")
+            camera.weather = UserDefaults.standard.string(forKey: "demoWeather")
             if let path = UserDefaults.standard.string(forKey: "demoPhoto"), let data = FileManager.default.contents(atPath: path) {
-                open(data, ext: "jpg")
+                open(data, caption: await TravelLog.caption(of: data))
             }
             #endif
         }
@@ -64,24 +70,29 @@ struct CameraView: View {
             HStack {
                 Spacer()
                 Menu {
-                    Button("refresh recipients") { Task { await refreshRecipients() } }
+                    Button("refresh recipients") { Task { _ = try? await API.recipients() } }
                     Button("unpair this phone", role: .destructive) { confirmUnpair = true }
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.body.weight(.semibold))
-                        .frame(width: 40, height: 40)
+                        .frame(width: 36, height: 36)
                         .background(.white.opacity(0.14), in: Circle())
                 }
                 .tint(.white)
             }
             .padding(.horizontal, 16)
-            .frame(height: 52)
+            .frame(height: Self.barHeight)
 
-            viewfinder
-                .aspectRatio(3 / 4, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .padding(.horizontal, 8)
-                .layoutPriority(1)
+            // the frame is drawn here on the phone, the same way the mac will draw the photo that
+            // is sent, and the minute ticks over as it would on the photo
+            TimelineView(.everyMinute) { time in
+                let caption = FrameCaption(when: TravelLog.when(time.date), place: camera.place, weather: camera.weather)
+                GeometryReader { space in
+                    let metrics = FrameMetrics.fitting(space.size, aspect: Self.aspect, rows: caption.rows)
+                    TravelLogFrame(metrics: metrics, rows: caption.rows) { viewfinder }
+                        .frame(width: space.size.width, height: space.size.height, alignment: .top)
+                }
+            }
 
             Group {
                 if let notice {
@@ -93,14 +104,14 @@ struct CameraView: View {
                 }
             }
             .font(.subheadline.weight(.medium))
-            .lineLimit(2)
-            .multilineTextAlignment(.center)
+            .lineLimit(1)
             .padding(.horizontal, 20)
-            .frame(maxHeight: .infinity)
+            .frame(height: 30)
 
             controls
                 .padding(.horizontal, 36)
-                .padding(.bottom, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 16)
         }
     }
 
@@ -151,13 +162,15 @@ struct CameraView: View {
             Spacer()
 
             Button {
+                // the share screen opens with the caption the camera was showing when the shutter was pressed
+                let caption = FrameCaption(when: TravelLog.when(Date()), place: camera.place, weather: camera.weather)
                 camera.capture { data in
-                    if let data { open(data, ext: "jpg") } else { show(Notice(text: "couldn't take that photo", good: false)) }
+                    if let data { open(data, caption: caption) } else { show(Notice(text: "couldn't take that photo", good: false)) }
                 }
             } label: {
                 ZStack {
-                    Circle().strokeBorder(.white, lineWidth: 4).frame(width: 78, height: 78)
-                    Circle().fill(.white).frame(width: 64, height: 64)
+                    Circle().strokeBorder(.white, lineWidth: 4).frame(width: 74, height: 74)
+                    Circle().fill(.white).frame(width: 60, height: 60)
                 }
             }
             .buttonStyle(.plain)
@@ -179,10 +192,10 @@ struct CameraView: View {
         }
     }
 
-    private func open(_ data: Data, ext: String) {
+    private func open(_ data: Data, caption: FrameCaption) {
         guard let image = UIImage(data: data) else { return show(Notice(text: "couldn't read that photo", good: false)) }
         notice = nil
-        drafts = [DraftPhoto(plain: image, payload: OutgoingImage(ext: ext, data: data.base64EncodedString()))]
+        drafts = [DraftPhoto(plain: image, caption: caption, payload: OutgoingImage(ext: "jpg", data: data.base64EncodedString()))]
     }
 
     private func load(_ items: [PhotosPickerItem]) async {
@@ -191,12 +204,13 @@ struct CameraView: View {
         for item in items {
             guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else { continue }
             let plain = await image.byPreparingThumbnail(ofSize: CGSize(width: 1200, height: 1200)) ?? image
+            let caption = await TravelLog.caption(of: data)
             let ext = item.supportedContentTypes.compactMap(\.preferredFilenameExtension).first?.lowercased() ?? ""
             if Self.allowedExtensions.contains(ext) {
                 // send the original file untouched
-                loaded.append(DraftPhoto(plain: plain, payload: OutgoingImage(ext: ext, data: data.base64EncodedString())))
+                loaded.append(DraftPhoto(plain: plain, caption: caption, payload: OutgoingImage(ext: ext, data: data.base64EncodedString())))
             } else if let jpeg = image.jpegData(compressionQuality: 0.92) {
-                loaded.append(DraftPhoto(plain: plain, payload: OutgoingImage(ext: "jpg", data: jpeg.base64EncodedString())))
+                loaded.append(DraftPhoto(plain: plain, caption: caption, payload: OutgoingImage(ext: "jpg", data: jpeg.base64EncodedString())))
             }
         }
         loading = false
@@ -214,12 +228,6 @@ struct CameraView: View {
         Task {
             try? await Task.sleep(for: .seconds(4))
             if notice == new { withAnimation { notice = nil } }
-        }
-    }
-
-    private func refreshRecipients() async {
-        if let result = try? await API.recipients() {
-            UserDefaults.standard.set(result.names, forKey: "recipients")
         }
     }
 

@@ -9,7 +9,6 @@ struct PairView: View {
     var body: some View {
         VStack(spacing: 24) {
             Spacer()
-            Text("🐸").font(.system(size: 64))
             Text("pair with your mac").font(.title2.bold())
             Text("run `multi-platform-broadcast-remote pair` on the mac, then enter the six digit code it shows.")
                 .font(.subheadline)
