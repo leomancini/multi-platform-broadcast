@@ -34,10 +34,13 @@ struct CameraView: View {
             // after the shutter the camera's screen stays where it is, its picture held still, and the
             // send screen goes over it with only its buttons; chosen photos get the send screen alone
             if drafts == nil || overCamera {
-                cameraScreen.allowsHitTesting(drafts == nil)
+                cameraScreen
             }
             if drafts != nil {
-                ShareView(photos: Binding(get: { drafts ?? [] }, set: { if drafts != nil { drafts = $0 } }), overCamera: overCamera) { result in
+                ShareView(photos: Binding(get: { drafts ?? [] }, set: { if drafts != nil { drafts = $0 } }), overCamera: overCamera, onEditLabel: {
+                    typedTitle = title
+                    editingTitle = true
+                }) { result in
                     drafts = nil
                     picks = []
                     if let result { show(Notice(text: result, good: true)) }
@@ -53,6 +56,18 @@ struct CameraView: View {
             Button("Save") {
                 // an empty title goes back to the usual one
                 savedTitle = String(typedTitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(TravelLog.titleLimit))
+                // a photo already taken or chosen takes the new label too, and is framed again with it
+                held?.title = title
+                if let waiting = drafts {
+                    drafts = waiting.map { photo in
+                        guard photo.caption.title != title else { return photo }
+                        var photo = photo
+                        photo.caption.title = title
+                        photo.framedFile = nil
+                        photo.staged = nil
+                        return photo
+                    }
+                }
             }
             Button("Cancel", role: .cancel) {}
         }
@@ -129,6 +144,7 @@ struct CameraView: View {
                         }
                     controls
                         .opacity(drafts == nil ? 1 : 0)   // the send screen's buttons take their place
+                        .allowsHitTesting(drafts == nil)
                         .padding(.horizontal, 36)
                         .frame(height: Self.controlsHeight)
                 }
@@ -199,7 +215,8 @@ struct CameraView: View {
                 camera.capture { data in
                     guard overCamera, drafts != nil else { return }   // discarded before the photo arrived
                     if let data, let image = UIImage(data: data) {
-                        drafts = [DraftPhoto(plain: image, caption: caption, payload: OutgoingImage(ext: "jpg", data: data.base64EncodedString()), fromCamera: true)]
+                        // the label may have been changed while the photo was on its way
+                        drafts = [DraftPhoto(plain: image, caption: held ?? caption, payload: OutgoingImage(ext: "jpg", data: data.base64EncodedString()), fromCamera: true)]
                     } else {
                         drafts = nil
                         show(Notice(text: "Couldn't take that photo", good: false))

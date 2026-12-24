@@ -23,6 +23,8 @@ struct ShareView: View {
     /// the photo was just taken: the camera's own frame, held still, shows through from underneath
     /// instead of a second drawing of it, so nothing changes on screen after the shutter
     var overCamera = false
+    /// the label was tapped: it can be changed until the photo is sent
+    var onEditLabel: () -> Void = {}
     /// called when the screen is done with: a line to show on the camera screen if photos went out, nil if not
     let onClose: (String?) -> Void
 
@@ -35,6 +37,7 @@ struct ShareView: View {
     @State private var progress = ""
     @State private var failure: String?
     @State private var savedPhotos: Set<UUID> = []   // each photo goes into the library once, however many tries sending takes
+    @State private var savedLabels: [UUID: String] = [:]   // the label each photo's framed copy was saved with
     @State private var unsaved = false
     @State private var arrived = false          // the shutter's disc has grown into the send button
     @State private var preparing: Task<Void, Never>?   // drawing and uploading the framed photos ahead of the send
@@ -47,7 +50,9 @@ struct ShareView: View {
             VStack(spacing: 0) {
                 Group {
                     if overCamera {
-                        Color.clear.contentShape(Rectangle())   // the camera's frame shows through; taps stop here
+                        // the camera's frame shows through, and a tap on its label goes through to it,
+                        // except while the photo is going out
+                        Color.clear.contentShape(Rectangle()).allowsHitTesting(sending)
                     } else {
                         TabView(selection: $page) {
                             ForEach(photos) { photo in
@@ -157,7 +162,8 @@ struct ShareView: View {
                 .presentationDragIndicator(.visible)
         }
         // the photos are got ready as soon as they are here, which for a photo just taken is a moment after the screen
-        .task(id: photos.map(\.id)) {
+        // and again if the label is changed
+        .task(id: photos.map { "\($0.id) \($0.caption.title)" }) {
             if page == nil || !photos.contains(where: { $0.id == page }) { page = photos.first?.id }
             guard !photos.isEmpty else { return }
             let work = Task { await prepare() }
@@ -209,7 +215,7 @@ struct ShareView: View {
 
     private func preview(_ photo: DraftPhoto, in room: CGSize) -> some View {
         let rows = photo.caption.rows
-        return TravelLogFrame(metrics: .fitting(room, rows: rows), rows: rows) {
+        return TravelLogFrame(metrics: .fitting(room, rows: rows), rows: rows, onTitleTap: { if !sending { onEditLabel() } }) {
             Image(uiImage: photo.plain).resizable().scaledToFill()
         }
     }
@@ -226,21 +232,25 @@ struct ShareView: View {
                 draft.caption.when = draft.caption.when ?? found.when
             }
             draft.framedFile = drawnFrame(draft)
+            // the label was changed while this was being got ready: the drawing with the new one is on its way
+            guard photos.first(where: { $0.id == photo.id })?.caption.title == draft.caption.title else { continue }
             // a photo just taken goes into the library now, as taken and framed, whether or not it
             // is sent, and even if the screen is closed before this finishes; one chosen from the
             // library is there already, and its framed copy is saved when it is sent
-            if draft.fromCamera, !savedPhotos.contains(draft.id) {
-                savedPhotos.insert(draft.id)
-                if !(await saveToLibrary([draft])) { unsaved = true }
+            // if its label is changed after that, the framed copy with the new label is saved as well
+            if draft.fromCamera, savedLabels[draft.id] != draft.caption.title {
+                let first = savedPhotos.insert(draft.id).inserted
+                savedLabels[draft.id] = draft.caption.title
+                if !(await saveToLibrary([draft], asTaken: first)) { unsaved = true }
             }
-            guard let index = photos.firstIndex(where: { $0.id == photo.id }) else { continue }
+            guard let index = photos.firstIndex(where: { $0.id == photo.id }), photos[index].caption.title == draft.caption.title else { continue }
             photos[index].caption = draft.caption
             photos[index].framedFile = draft.framedFile
             #if DEBUG && targetEnvironment(simulator)
             if UserDefaults.standard.bool(forKey: "demoLocal") { continue }   // don't upload
             #endif
             if let file = photos[index].framedFile, let id = try? await API.stage(OutgoingImage(ext: "jpg", data: file.base64EncodedString())) {
-                if let again = photos.firstIndex(where: { $0.id == photo.id }) { photos[again].staged = id }
+                if let again = photos.firstIndex(where: { $0.id == photo.id }), photos[again].framedFile == file { photos[again].staged = id }
             }
         }
     }
@@ -255,10 +265,10 @@ struct ShareView: View {
 
     /// puts each photo in the photo library twice: as taken (unless it came from the library and is
     /// there already), and in its travel log frame. false if the library wouldn't take them
-    private func saveToLibrary(_ photos: [DraftPhoto]) async -> Bool {
+    private func saveToLibrary(_ photos: [DraftPhoto], asTaken: Bool = true) async -> Bool {
         var files: [Data] = []
         for photo in photos {
-            if photo.fromCamera, let original = Data(base64Encoded: photo.payload.data) { files.append(original) }
+            if asTaken, photo.fromCamera, let original = Data(base64Encoded: photo.payload.data) { files.append(original) }
             if let framed = photo.framedFile { files.append(framed) }
         }
         guard !files.isEmpty else { return true }
@@ -342,6 +352,7 @@ struct ShareView: View {
         failure = nil
         progress = "Getting ready"
         await preparing?.value
+        if photos.contains(where: { $0.framedFile == nil }) { await prepare() }   // the label was changed a moment ago
         let pending = photos.filter { !savedPhotos.contains($0.id) }
         if !pending.isEmpty {
             savedPhotos.formUnion(pending.map(\.id))
