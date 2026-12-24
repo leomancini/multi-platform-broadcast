@@ -162,9 +162,17 @@ struct ShareView: View {
         return "To \(names[0]), \(names[1]) and \(names.count - 2) more"
     }
 
+    /// the mac's drawing of the frame, when it should replace the phone's own on screen. the two
+    /// match, and swapping one for the other made the photo flash, so the phone's stays up; the
+    /// mac's is only shown when the phone's is missing the place or the weather, which the mac
+    /// may have found
+    private func macDrawing(_ photo: DraftPhoto) -> UIImage? {
+        photo.caption.place == nil || photo.caption.weather == nil ? photo.framed : nil
+    }
+
     /// how big a photo's frame is drawn: as wide as the screen, narrower only if it would be too tall
     private func frameSize(_ photo: DraftPhoto, in room: CGSize) -> CGSize {
-        if let framed = photo.framed {
+        if let framed = macDrawing(photo) {
             let width = min(room.width, (room.height * framed.size.width / framed.size.height).rounded(.down))
             return CGSize(width: width, height: width * framed.size.height / framed.size.width)
         }
@@ -174,7 +182,7 @@ struct ShareView: View {
 
     /// the phone's own drawing of the frame until the mac's arrives, then the mac's
     @ViewBuilder private func preview(_ photo: DraftPhoto, in room: CGSize) -> some View {
-        if let framed = photo.framed {
+        if let framed = macDrawing(photo) {
             let size = frameSize(photo, in: room)
             Image(uiImage: framed).resizable().frame(width: size.width, height: size.height)
         } else {
