@@ -16,6 +16,10 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
     @Published var shutterCount = 0
     /// goes up each time the session changes camera, so the viewfinder can set itself upright again
     @Published var cameraChanges = 0
+    /// the camera in use, for the viewfinder to ask which way up its picture goes
+    @Published var device: AVCaptureDevice?
+    /// how far the viewfinder turns the camera's picture to stand it upright; the photo is turned the same
+    var uprightAngle: CGFloat = CameraModel.portrait
     /// where the phone is and the weather there, worded as the travel log frame words them
     @Published var place: String?
     @Published var weather: String?
@@ -84,6 +88,8 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
         }
         use(position)
         session.commitConfiguration()
+        let device = input?.device
+        DispatchQueue.main.async { self.device = device }
     }
 
     /// swaps the session's input to the camera on that side; keeps the old one if that fails
@@ -110,7 +116,11 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
             if let connection = self.output.connection(with: .video), connection.isVideoRotationAngleSupported(Self.portrait) {
                 connection.videoRotationAngle = Self.portrait
             }
-            DispatchQueue.main.async { self.cameraChanges += 1 }
+            let device = self.input?.device
+            DispatchQueue.main.async {
+                self.device = device
+                self.cameraChanges += 1
+            }
         }
     }
 
@@ -127,12 +137,13 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
             // the photo is taken the way the viewfinder shows it: upright on the app's portrait screen,
             // however the phone is turned, so what is sent is what was framed. the sensor's own picture
             // is landscape, and portrait is a quarter turn from it
-            if connection.isVideoRotationAngleSupported(Self.portrait) { connection.videoRotationAngle = Self.portrait }
-            // never mirrored here: mirroring on the connection flips the sensor's own sideways picture,
-            // which turned selfies over. the front camera's photo is flipped afterwards instead
+            // the photo's connection is set exactly as the viewfinder's is: turned by the same angle, and
+            // mirrored for the front camera as the viewfinder is, so the two pictures can't disagree
+            let angle = self.uprightAngle
+            if connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
             if connection.isVideoMirroringSupported {
                 connection.automaticallyAdjustsVideoMirroring = false
-                connection.isVideoMirrored = false
+                connection.isVideoMirrored = self.position == .front
             }
             self.shotWithFront = self.position == .front
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
@@ -147,22 +158,21 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         var data = error == nil ? photo.fileDataRepresentation(with: LocationStamp(location: location)) : nil
-        // the front camera's viewfinder is a mirror image, so its photo is flipped to match what was seen
-        if shotWithFront, let taken = data { data = Self.mirrored(taken) ?? taken }
+        // a mirrored photo records its mirroring as a note in the file, which not everything that
+        // shows a photo obeys, so it is redrawn the way it should look
+        if shotWithFront, let taken = data { data = Self.redrawn(taken) ?? taken }
         DispatchQueue.main.async { self.finish(data) }
     }
 
-    /// the same photo flipped left to right, upright, keeping its date and location
-    private static func mirrored(_ data: Data) -> Data? {
+    /// the same photo with its orientation and mirroring drawn into the picture, keeping its date and location
+    private static func redrawn(_ data: Data) -> Data? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = UIImage(data: data) else { return nil }
         let size = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        let flipped = UIGraphicsImageRenderer(size: size, format: format).image { context in
-            context.cgContext.translateBy(x: size.width, y: 0)
-            context.cgContext.scaleBy(x: -1, y: 1)
-            image.draw(in: CGRect(origin: .zero, size: size))   // drawn upright, whatever orientation the file recorded
+        let flipped = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))   // drawn as the file says it should be seen
         }
         guard let pixels = flipped.cgImage else { return nil }
         var properties = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]) ?? [:]
@@ -259,6 +269,8 @@ struct CameraPreview: UIViewRepresentable {
     var frozen = false
     /// changes when the session switches camera
     var camera = 0
+    var device: AVCaptureDevice?
+    var onAngle: (CGFloat) -> Void = { _ in }
 
     /// the video, and over it the frame's hairline of white just inside the edge. the hairline is
     /// overlay-blended with the picture, which swiftui's blend mode can't do over live video, so
@@ -269,6 +281,34 @@ struct CameraPreview: UIViewRepresentable {
         var radius: CGFloat = 0 { didSet { setNeedsLayout() } }
         var hairline: CGFloat = 0 { didSet { setNeedsLayout() } }
         var frozen = false { didSet { if frozen != oldValue { video.connection?.isEnabled = !frozen } } }
+        /// the camera whose picture is showing. the system says how far each camera's picture has to
+        /// be turned to sit upright on this screen, and the two cameras don't agree, so it is asked
+        /// again for each
+        var device: AVCaptureDevice? {
+            didSet {
+                guard device != oldValue else { return }
+                watching = nil
+                coordinator = device.map { AVCaptureDevice.RotationCoordinator(device: $0, previewLayer: video) }
+                watching = coordinator?.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.initial, .new]) { [weak self] _, _ in
+                    DispatchQueue.main.async { self?.turnUpright() }
+                }
+                // the new camera's connection can turn up a moment after the switch
+                for delay in [0.1, 0.3, 0.6, 1.0] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.turnUpright() }
+                }
+            }
+        }
+        private var coordinator: AVCaptureDevice.RotationCoordinator?
+        private var watching: NSKeyValueObservation?
+        var onAngle: (CGFloat) -> Void = { _ in }
+
+        func turnUpright() {
+            let angle = coordinator?.videoRotationAngleForHorizonLevelPreview ?? CameraModel.portrait
+            onAngle(angle)
+            if let connection = video.connection, connection.isVideoRotationAngleSupported(angle), connection.videoRotationAngle != angle {
+                connection.videoRotationAngle = angle
+            }
+        }
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -288,9 +328,7 @@ struct CameraPreview: UIViewRepresentable {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             video.frame = bounds
-            if let connection = video.connection, connection.isVideoRotationAngleSupported(CameraModel.portrait), connection.videoRotationAngle != CameraModel.portrait {
-                connection.videoRotationAngle = CameraModel.portrait
-            }
+            turnUpright()
             edge.frame = bounds
             edge.lineWidth = hairline
             // the stroke sits wholly inside the edge
@@ -315,6 +353,8 @@ struct CameraPreview: UIViewRepresentable {
         view.radius = radius
         view.hairline = hairline
         view.frozen = frozen
+        view.onAngle = onAngle
+        view.device = device
         if context.coordinator.camera != camera {
             // the other camera's picture arrives on a new connection: turn that one upright too
             context.coordinator.camera = camera
