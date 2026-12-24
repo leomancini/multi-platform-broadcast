@@ -175,12 +175,9 @@ struct CameraView: View {
                     if let data { open(data, caption: caption) } else { show(Notice(text: "Couldn't take that photo", good: false)) }
                 }
             } label: {
-                ZStack {
-                    Circle().strokeBorder(.white, lineWidth: 4).frame(width: 74, height: 74)
-                    Circle().fill(.white).frame(width: 60, height: 60)
-                }
+                EmptyView()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShutterStyle())
             .disabled(camera.access != .allowed || camera.capturing)
             .opacity(camera.access == .allowed ? 1 : 0.3)
             .accessibilityLabel("Take photo")
@@ -238,4 +235,18 @@ struct CameraView: View {
         }
     }
 
+}
+
+/// the shutter: a white ring around a white disc. while it is pressed the disc shrinks inside
+/// the ring, as the system camera's does, and springs back on release
+private struct ShutterStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ZStack {
+            Circle().strokeBorder(.white, lineWidth: 4).frame(width: 74, height: 74)
+            Circle().fill(.white).frame(width: 60, height: 60)
+                .scaleEffect(configuration.isPressed ? 0.86 : 1)
+                .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+        }
+        .contentShape(Circle())
+    }
 }
