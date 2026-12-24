@@ -285,7 +285,7 @@ struct CameraPreview: UIViewRepresentable {
     /// it is a layer of its own with a compositing filter.
     final class Surface: UIView {
         let video = AVCaptureVideoPreviewLayer()
-        let edge = CAShapeLayer()
+        let edge = CALayer()
         var radius: CGFloat = 0 { didSet { setNeedsLayout() } }
         var hairline: CGFloat = 0 { didSet { setNeedsLayout() } }
         /// fades the picture out and back in
@@ -301,7 +301,7 @@ struct CameraPreview: UIViewRepresentable {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 edge.compositingFilter = covered ? nil : "overlayBlendMode"
-                edge.strokeColor = UIColor.white.withAlphaComponent(covered ? 0.22 : FrameMetrics.hairlineStrength).cgColor
+                edge.borderColor = UIColor.white.withAlphaComponent(covered ? 0.22 : FrameMetrics.hairlineStrength).cgColor
                 CATransaction.commit()
             }
         }
@@ -337,11 +337,13 @@ struct CameraPreview: UIViewRepresentable {
 
         override init(frame: CGRect) {
             super.init(frame: frame)
-            backgroundColor = .black
+            backgroundColor = UIColor(white: 0.11, alpha: 1)   // seen while the picture is away, between cameras
             video.videoGravity = .resizeAspectFill
             layer.addSublayer(video)
-            edge.fillColor = nil
-            edge.strokeColor = UIColor.white.withAlphaComponent(FrameMetrics.hairlineStrength).cgColor
+            // a border on a layer with the same smooth corners the photo is clipped to, so the line
+            // runs exactly along the edge and its inside curve is concentric with it
+            edge.cornerCurve = .continuous
+            edge.borderColor = UIColor.white.withAlphaComponent(FrameMetrics.hairlineStrength).cgColor
             edge.compositingFilter = "overlayBlendMode"
             layer.addSublayer(edge)
         }
@@ -355,13 +357,8 @@ struct CameraPreview: UIViewRepresentable {
             video.frame = bounds
             turnUpright()
             edge.frame = bounds
-            edge.lineWidth = hairline
-            // the stroke sits wholly inside the edge
-            let inner = bounds.insetBy(dx: hairline / 2, dy: hairline / 2)
-            let corner = max(radius - hairline / 2, 0)
-            edge.path = hairline > 0 && inner.width > 0 && inner.height > 0
-                ? CGPath(roundedRect: inner, cornerWidth: min(corner, inner.width / 2), cornerHeight: min(corner, inner.height / 2), transform: nil)
-                : nil
+            edge.borderWidth = hairline
+            edge.cornerRadius = radius
             CATransaction.commit()
         }
     }
