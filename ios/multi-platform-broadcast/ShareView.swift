@@ -131,7 +131,7 @@ struct ShareView: View {
                     }
                     .buttonStyle(PressStyle())
                     .disabled(sending)
-                    .accessibilityLabel("Send to")
+                    .accessibilityLabel("Recipients")
                     .accessibilityValue(summary)
                 }
                 .padding(.horizontal, 36)
@@ -362,7 +362,7 @@ struct RecipientSheet: View {
                     }
                 }
             }
-            .navigationTitle("Send to")
+            .navigationTitle("Recipients")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
