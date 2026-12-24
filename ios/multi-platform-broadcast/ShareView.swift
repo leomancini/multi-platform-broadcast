@@ -94,7 +94,7 @@ struct ShareView: View {
                         // it starts as the shutter was, a disc inside a ring, and the disc grows to fill the ring
                         ZStack {
                             Circle().strokeBorder(.white, lineWidth: 4).frame(width: 74, height: 74)
-                            Circle().fill(.white).frame(width: 60, height: 60).scaleEffect(arrived ? 74.0 / 60.0 : 1)
+                            Circle().fill(.white).frame(width: 60, height: 60).scaleEffect(arrived ? 74.0 / 60.0 : 0.86)   // from the size the pressed shutter left it
                             Group {
                                 if sending {
                                     ProgressView().tint(.black)
@@ -155,8 +155,11 @@ struct ShareView: View {
             preparing = work
             await work.value
         }
+        // the disc starts growing in the same frame the screen appears, straight after the tap
+        .onAppear {
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) { arrived = true }
+        }
         .task {
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) { arrived = true }
             await refreshRecipients()
             #if DEBUG && targetEnvironment(simulator)
             while photos.isEmpty || preparing == nil { try? await Task.sleep(for: .milliseconds(100)) }
