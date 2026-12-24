@@ -58,10 +58,10 @@ struct CameraView: View {
             }
             #endif
         }
-        .confirmationDialog("unpair this phone?", isPresented: $confirmUnpair, titleVisibility: .visible) {
-            Button("unpair", role: .destructive) { unpair() }
+        .confirmationDialog("Unpair this phone?", isPresented: $confirmUnpair, titleVisibility: .visible) {
+            Button("Unpair", role: .destructive) { unpair() }
         } message: {
-            Text("you'll need a new code from the mac to pair again. to fully revoke access, also run `multi-platform-broadcast-remote revoke all` on the mac.")
+            Text("You'll need a new code from the Mac to pair again. To fully revoke access, also run `multi-platform-broadcast-remote revoke all` on the Mac.")
         }
     }
 
@@ -70,8 +70,8 @@ struct CameraView: View {
             HStack {
                 Spacer()
                 Menu {
-                    Button("refresh recipients") { Task { _ = try? await API.recipients() } }
-                    Button("unpair this phone", role: .destructive) { confirmUnpair = true }
+                    Button("Refresh recipients") { Task { _ = try? await API.recipients() } }
+                    Button("Unpair this phone", role: .destructive) { confirmUnpair = true }
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.body.weight(.semibold))
@@ -89,7 +89,8 @@ struct CameraView: View {
                 let caption = FrameCaption(when: TravelLog.when(time.date), place: camera.place, weather: camera.weather)
                 GeometryReader { space in
                     let metrics = FrameMetrics.fitting(space.size, aspect: Self.aspect, rows: caption.rows)
-                    TravelLogFrame(metrics: metrics, rows: caption.rows) { viewfinder }
+                    let live = camera.access == .allowed || camera.access == .unknown
+                    TravelLogFrame(metrics: metrics, rows: caption.rows, hairline: !live) { viewfinder(metrics) }
                         .frame(width: space.size.width, height: space.size.height, alignment: .top)
                 }
             }
@@ -115,20 +116,20 @@ struct CameraView: View {
         }
     }
 
-    @ViewBuilder private var viewfinder: some View {
+    @ViewBuilder private func viewfinder(_ metrics: FrameMetrics) -> some View {
         switch camera.access {
         case .allowed, .unknown:
-            CameraPreview(session: camera.session)
+            CameraPreview(session: camera.session, radius: metrics.radius, hairline: metrics.hairline)
                 .overlay { if camera.capturing { Color.black.opacity(0.5) } }
         case .denied:
-            placeholder("the camera is turned off for this app") {
-                Button("open settings") {
+            placeholder("The camera is turned off for this app") {
+                Button("Open Settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                 }
                 .buttonStyle(.bordered)
             }
         case .unavailable:
-            placeholder("no camera here. choose a photo instead") { EmptyView() }
+            placeholder("No camera here. Choose a photo instead") { EmptyView() }
         }
     }
 
@@ -157,7 +158,7 @@ struct CameraView: View {
             }
             .tint(.white)
             .disabled(loading)
-            .accessibilityLabel("choose photos")
+            .accessibilityLabel("Choose photos")
 
             Spacer()
 
@@ -165,7 +166,7 @@ struct CameraView: View {
                 // the share screen opens with the caption the camera was showing when the shutter was pressed
                 let caption = FrameCaption(when: TravelLog.when(Date()), place: camera.place, weather: camera.weather)
                 camera.capture { data in
-                    if let data { open(data, caption: caption) } else { show(Notice(text: "couldn't take that photo", good: false)) }
+                    if let data { open(data, caption: caption) } else { show(Notice(text: "Couldn't take that photo", good: false)) }
                 }
             } label: {
                 ZStack {
@@ -176,7 +177,7 @@ struct CameraView: View {
             .buttonStyle(.plain)
             .disabled(camera.access != .allowed || camera.capturing)
             .opacity(camera.access == .allowed ? 1 : 0.3)
-            .accessibilityLabel("take photo")
+            .accessibilityLabel("Take photo")
 
             Spacer()
 
@@ -188,12 +189,12 @@ struct CameraView: View {
             }
             .tint(.white)
             .disabled(camera.access != .allowed)
-            .accessibilityLabel("switch camera")
+            .accessibilityLabel("Switch camera")
         }
     }
 
     private func open(_ data: Data, caption: FrameCaption) {
-        guard let image = UIImage(data: data) else { return show(Notice(text: "couldn't read that photo", good: false)) }
+        guard let image = UIImage(data: data) else { return show(Notice(text: "Couldn't read that photo", good: false)) }
         notice = nil
         drafts = [DraftPhoto(plain: image, caption: caption, payload: OutgoingImage(ext: "jpg", data: data.base64EncodedString()))]
     }
@@ -216,7 +217,7 @@ struct CameraView: View {
         loading = false
         if loaded.isEmpty {
             picks = []
-            show(Notice(text: "couldn't read those photos", good: false))
+            show(Notice(text: "Couldn't read those photos", good: false))
         } else {
             notice = nil
             drafts = loaded

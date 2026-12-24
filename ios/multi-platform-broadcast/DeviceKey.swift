@@ -71,7 +71,7 @@ enum Keychain {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
         let status = SecItemAdd(attrs as CFDictionary, nil)
-        guard status == errSecSuccess else { throw APIError.message("couldn't save the key (keychain \(status))") }
+        guard status == errSecSuccess else { throw APIError.message("Couldn't save the key (keychain \(status))") }
     }
 
     static func delete(service: String, account: String) {

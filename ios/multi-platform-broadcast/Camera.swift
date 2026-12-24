@@ -199,19 +199,59 @@ private final class LocationStamp: NSObject, AVCapturePhotoFileDataRepresentatio
 /// the live picture from the camera
 struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
+    /// the frame's corner radius and the width of its hairline, so the hairline can be drawn here
+    var radius: CGFloat = 0
+    var hairline: CGFloat = 0
 
+    /// the video, and over it the frame's hairline of white just inside the edge. the hairline is
+    /// overlay-blended with the picture, which swiftui's blend mode can't do over live video, so
+    /// it is a layer of its own with a compositing filter.
     final class Surface: UIView {
-        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-        var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+        let video = AVCaptureVideoPreviewLayer()
+        let edge = CAShapeLayer()
+        var radius: CGFloat = 0 { didSet { setNeedsLayout() } }
+        var hairline: CGFloat = 0 { didSet { setNeedsLayout() } }
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .black
+            video.videoGravity = .resizeAspectFill
+            layer.addSublayer(video)
+            edge.fillColor = nil
+            edge.strokeColor = UIColor.white.cgColor
+            edge.compositingFilter = "overlayBlendMode"
+            layer.addSublayer(edge)
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            video.frame = bounds
+            edge.frame = bounds
+            edge.lineWidth = hairline
+            // the stroke sits wholly inside the edge
+            let inner = bounds.insetBy(dx: hairline / 2, dy: hairline / 2)
+            let corner = max(radius - hairline / 2, 0)
+            edge.path = hairline > 0 && inner.width > 0 && inner.height > 0
+                ? CGPath(roundedRect: inner, cornerWidth: min(corner, inner.width / 2), cornerHeight: min(corner, inner.height / 2), transform: nil)
+                : nil
+            CATransaction.commit()
+        }
     }
 
     func makeUIView(context: Context) -> Surface {
         let view = Surface()
-        view.backgroundColor = .black
-        view.preview.session = session
-        view.preview.videoGravity = .resizeAspectFill
+        view.video.session = session
+        view.radius = radius
+        view.hairline = hairline
         return view
     }
 
-    func updateUIView(_ view: Surface, context: Context) {}
+    func updateUIView(_ view: Surface, context: Context) {
+        view.radius = radius
+        view.hairline = hairline
+    }
 }

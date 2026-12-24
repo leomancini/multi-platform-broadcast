@@ -9,8 +9,8 @@ struct PairView: View {
     var body: some View {
         VStack(spacing: 24) {
             Spacer()
-            Text("pair with your mac").font(.title2.bold())
-            Text("run `multi-platform-broadcast-remote pair` on the mac, then enter the six digit code it shows.")
+            Text("Pair with your Mac").font(.title2.bold())
+            Text("Run `multi-platform-broadcast-remote pair` on the Mac, then enter the six digit code it shows.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -33,7 +33,7 @@ struct PairView: View {
                 Task { await pair() }
             } label: {
                 Group {
-                    if working { ProgressView() } else { Text("pair").bold() }
+                    if working { ProgressView() } else { Text("Pair").bold() }
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
@@ -64,7 +64,7 @@ struct PairView: View {
             let names = try await API.pair(code: code)
             UserDefaults.standard.set(names, forKey: "recipients")
         } catch {
-            self.error = error.localizedDescription
+            self.error = error.localizedDescription.sentenceCased
             code = ""
         }
         working = false

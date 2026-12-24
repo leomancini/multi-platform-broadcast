@@ -140,12 +140,14 @@ struct FrameMetrics {
     let pad: CGFloat          // the black border at the sides: 4.5% of the width
     let photoWidth: CGFloat
     let photoHeight: CGFloat
-    let radius: CGFloat       // the photo's corners, concentric with the 7.07% corners chat apps give the whole image
+    let radius: CGFloat       // the photo's corners: 5% of the width
     let inset: CGFloat        // the text is nudged in from the rounded corners
     let size: CGFloat         // text size: as big as fits, the same on every line
     let topBand: CGFloat
     let bottomBand: CGFloat
     var height: CGFloat { topBand + photoHeight + bottomBand }
+    /// the line of white just inside the photo's edge: 2pt when the frame fills a 402pt wide screen
+    var hairline: CGFloat { photoWidth * 2 / 366 }
 
     /// `aspect` is the photo's height over its width
     init(width: CGFloat, aspect: CGFloat, rows: [[String]]) {
@@ -153,7 +155,7 @@ struct FrameMetrics {
         pad = width * 0.045
         photoWidth = width - pad * 2
         photoHeight = photoWidth * aspect
-        radius = max(width * 0.0707 - pad, 1)
+        radius = max(width * 0.05, 1)
         inset = radius * 0.35
         let lineWidth = photoWidth - inset * 2
         func fits(_ s: CGFloat) -> Bool {
@@ -183,6 +185,8 @@ struct FrameMetrics {
 struct TravelLogFrame<Photo: View>: View {
     let metrics: FrameMetrics
     let rows: [[String]]
+    /// false when the photo draws the hairline itself (the live camera does)
+    var hairline = true
     @ViewBuilder var photo: () -> Photo
 
     var body: some View {
@@ -193,7 +197,7 @@ struct TravelLogFrame<Photo: View>: View {
                 .frame(width: metrics.photoWidth, height: metrics.photoHeight)
                 .clipShape(shape)
                 // a hairline of white just inside the photo's edge, lightening what is under it
-                .overlay { shape.strokeBorder(.white, lineWidth: metrics.photoWidth * 6 / 1962).blendMode(.overlay) }
+                .overlay { if hairline { shape.strokeBorder(.white, lineWidth: metrics.hairline).blendMode(.overlay) } }
             if rows.count > 1 {
                 line(rows[1], titled: false).frame(height: metrics.bottomBand)
             } else {

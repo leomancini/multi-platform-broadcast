@@ -7,6 +7,25 @@ enum APIError: LocalizedError {
     var errorDescription: String? { if case .message(let m) = self { return m } else { return nil } }
 }
 
+extension String {
+    /// capitalises the first letter of each sentence; the mac words its messages in lowercase
+    var sentenceCased: String {
+        var out = ""
+        var starting = true
+        for character in self {
+            if starting, character.isLetter {
+                out += character.uppercased()
+                starting = false
+            } else {
+                out.append(character)
+                if character == "." || character == "?" || character == "!" { starting = true }
+                else if !character.isWhitespace { starting = false }
+            }
+        }
+        return out
+    }
+}
+
 struct OutgoingImage: Encodable {
     let ext: String
     let data: String   // base64
@@ -70,7 +89,7 @@ struct API {
         let body = try JSONEncoder().encode(PreviewRequest(image: image))
         let data = try await signed("POST", "/preview", body: body)
         let response = try JSONDecoder().decode(PreviewResponse.self, from: data)
-        guard let jpeg = Data(base64Encoded: response.preview), let framed = UIImage(data: jpeg) else { throw APIError.message("bad preview") }
+        guard let jpeg = Data(base64Encoded: response.preview), let framed = UIImage(data: jpeg) else { throw APIError.message("Bad preview") }
         return (response.photo, framed)
     }
 
@@ -88,7 +107,7 @@ struct API {
     }
 
     private static func signed(_ method: String, _ path: String, body: Data?) async throws -> Data {
-        guard let device = deviceID else { throw APIError.message("not paired") }
+        guard let device = deviceID else { throw APIError.message("Not paired") }
         return try await request(method, path, body: body, key: try DeviceKey.loadOrCreate(), device: device)
     }
 
@@ -96,7 +115,7 @@ struct API {
         let payload = body ?? Data()
         let timestamp = String(Int(Date().timeIntervalSince1970 * 1000))
         var random = [UInt8](repeating: 0, count: 18)
-        guard SecRandomCopyBytes(kSecRandomDefault, random.count, &random) == errSecSuccess else { throw APIError.message("couldn't make a nonce") }
+        guard SecRandomCopyBytes(kSecRandomDefault, random.count, &random) == errSecSuccess else { throw APIError.message("Couldn't make a nonce") }
         let nonce = Data(random).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         let bodyHash = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
@@ -116,12 +135,12 @@ struct API {
         do {
             (data, response) = try await session.data(for: req)
         } catch {
-            throw APIError.message("can't reach the mac. is tailscale on, and is the mac awake?")
+            throw APIError.message("Can't reach the Mac. Is Tailscale on, and is the Mac awake?")
         }
-        guard let http = response as? HTTPURLResponse else { throw APIError.message("bad response") }
+        guard let http = response as? HTTPURLResponse else { throw APIError.message("Bad response") }
         guard http.statusCode == 200 else {
-            if http.statusCode == 401 { throw APIError.message("the mac rejected this phone. pair again from settings") }
-            let reason = (try? JSONDecoder().decode(ErrorResponse.self, from: data))?.error ?? "error \(http.statusCode)"
+            if http.statusCode == 401 { throw APIError.message("The Mac rejected this phone. Unpair from the menu and pair again") }
+            let reason = (try? JSONDecoder().decode(ErrorResponse.self, from: data))?.error ?? "Error \(http.statusCode)"
             throw APIError.message(reason)
         }
         return data

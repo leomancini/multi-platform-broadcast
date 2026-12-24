@@ -10,7 +10,7 @@ struct DraftPhoto: Identifiable {
     var staged: String?           // the mac's id for the uploaded file
 }
 
-/// shows the photo in its travel log frame, who it will go to, and the share button. the frame
+/// shows the photo in its travel log frame, who it will go to, and the send button. the frame
 /// is drawn on the phone straight away, as the camera showed it, and gives way to the mac's own
 /// drawing of it when that arrives.
 /// everyone is selected to begin with; the line under the button opens the list to uncheck people.
@@ -39,7 +39,7 @@ struct ShareView: View {
                 }
                 .tint(.white)
                 .disabled(sending)
-                .accessibilityLabel("discard")
+                .accessibilityLabel("Discard")
                 Spacer()
                 if photos.count > 1, let index = photos.firstIndex(where: { $0.id == page }) {
                     Text("\(index + 1) of \(photos.count)").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
@@ -67,13 +67,15 @@ struct ShareView: View {
                     Task { await share() }
                 } label: {
                     Group {
-                        if sending { ProgressView() } else { Text(failure == nil ? "share" : "try again").font(.headline) }
+                        if sending { ProgressView().tint(.black) } else { Label(failure == nil ? "Send" : "Try again", systemImage: "paperplane.fill").font(.headline) }
                     }
+                    .foregroundStyle(.black)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 34)
+                    .frame(height: 50)
+                    .background(.white.opacity(sending || chosen.isEmpty ? 0.35 : 1), in: Capsule())
+                    .contentShape(Capsule())
                 }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.plain)
                 .disabled(sending || chosen.isEmpty)
 
                 Button {
@@ -127,11 +129,11 @@ struct ShareView: View {
 
     private var summary: String {
         let names = chosen
-        if recipients.isEmpty { return "no recipients saved on the mac" }
-        if names.isEmpty { return "sharing with no one" }
-        if names.count == recipients.count { return "sharing with everyone (\(names.count))" }
-        if names.count <= 2 { return "sharing with " + names.joined(separator: " and ") }
-        return "sharing with \(names[0]), \(names[1]) and \(names.count - 2) more"
+        if recipients.isEmpty { return "No recipients saved on the Mac" }
+        if names.isEmpty { return "To no one" }
+        if names.count == recipients.count { return "To everyone (\(names.count))" }
+        if names.count <= 2 { return "To " + names.joined(separator: " and ") }
+        return "To \(names[0]), \(names[1]) and \(names.count - 2) more"
     }
 
     /// full width, in the same place the camera showed it; narrower only if the photo is too tall to fit
@@ -185,7 +187,7 @@ struct ShareView: View {
         var failed: [String] = []
         var reason = ""
         for (index, name) in targets.enumerated() {
-            progress = targets.count == 1 ? "sending to \(name)" : "sending to \(name) · \(index + 1) of \(targets.count)"
+            progress = targets.count == 1 ? "Sending to \(name)" : "Sending to \(name) · \(index + 1) of \(targets.count)"
             do {
                 for photo in photos {
                     try await API.send(to: name, image: photo.payload, staged: photo.staged)
@@ -193,7 +195,7 @@ struct ShareView: View {
             } catch {
                 failed.append(name)
                 reason = error.localizedDescription.replacingOccurrences(of: "multi-platform-broadcast: ", with: "")
-                if reason.hasPrefix("can't reach the mac") || reason.hasPrefix("the mac rejected") {
+                if reason.lowercased().hasPrefix("can't reach the mac") || reason.lowercased().hasPrefix("the mac rejected") {
                     // nothing else will get through either
                     failed.append(contentsOf: targets[(index + 1)...])
                     break
@@ -202,14 +204,14 @@ struct ShareView: View {
         }
         sending = false
         if failed.isEmpty {
-            let what = photos.count == 1 ? "sent" : "sent \(photos.count) photos"
+            let what = photos.count == 1 ? "Sent" : "Sent \(photos.count) photos"
             let whom = everyone ? "everyone" : targets.count <= 2 ? targets.joined(separator: " and ") : "\(targets.count) people"
             onClose("\(what) to \(whom)")
         } else {
             choseEveryone = false
             selected = Set(failed)
             let went = targets.count - failed.count
-            failure = "didn't reach \(failed.joined(separator: ", "))" + (went > 0 ? " (\(went) went out)" : "") + ": \(reason)"
+            failure = ("Didn't reach \(failed.joined(separator: ", "))" + (went > 0 ? " (\(went) went out)" : "") + ". \(reason)").sentenceCased
         }
     }
 }
@@ -226,7 +228,7 @@ struct RecipientSheet: View {
         NavigationStack {
             List {
                 Section {
-                    row("everyone", checked: selected.count == recipients.count && !recipients.isEmpty) {
+                    row("Everyone", checked: selected.count == recipients.count && !recipients.isEmpty) {
                         if selected.count == recipients.count { selected = [] } else { selected = Set(recipients) }
                         choseEveryone = selected.count == recipients.count
                     }
@@ -240,10 +242,10 @@ struct RecipientSheet: View {
                     }
                 }
             }
-            .navigationTitle("share with")
+            .navigationTitle("Send to")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
     }

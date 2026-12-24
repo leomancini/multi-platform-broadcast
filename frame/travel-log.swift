@@ -146,7 +146,11 @@ let concentric = layout == "both"
 let outerRadiusShare: CGFloat = 0.0707
 let border = (pw / (1 - 0.09) * 0.045).rounded()         // 4.5% of the finished width
 let pad = concentric ? border : (min(pw, ph) * 0.045).rounded()   // black border on the sides, and on any edge without text
-let radius = concentric ? max((pw + pad * 2) * outerRadiusShare - pad, 4) : min(pw, ph) * 0.045
+// leo asked for rounder corners than the concentric ones (which came to about 2.6% of the width):
+// 5% of the finished width. ios/multi-platform-broadcast/TravelLog.swift draws the same frame on
+// the phone and has to use the same figure
+let photoRadiusShare: CGFloat = 0.05
+let radius = concentric ? max((pw + pad * 2) * photoRadiusShare, 4) : min(pw, ph) * 0.045
 let inset = radius * 0.35                                // nudge the text in from the rounded corners
 let lineW = pw - inset * 2
 
@@ -205,7 +209,9 @@ ctx.interpolationQuality = .high
 ctx.draw(photo, in: frame)
 // inner edge highlight: a hairline of white just inside the photo's edge, overlay-blended so it
 // lightens what is under it. drawn as a stroke twice the width, with the outer half clipped away.
-let hairline = max(1, (pw * 6 / 1962).rounded())         // 6px on a ~2000px wide photo
+// 2pt on the phone's screen, where the frame is 402pt wide and the photo 366pt (leo: "2px"):
+// 0.546% of the photo's width, about 11px on a 2000px wide photo. the phone's copy uses the same share
+let hairline = max(1, (pw * 2 / 366).rounded())
 ctx.setBlendMode(.overlay)
 ctx.setStrokeColor(NSColor.white.cgColor)
 ctx.setLineWidth(hairline * 2)
