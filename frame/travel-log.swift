@@ -213,7 +213,7 @@ ctx.draw(photo, in: frame)
 // 0.546% of the photo's width, about 11px on a 2000px wide photo. the phone's copy uses the same share
 let hairline = max(1, (pw * 2 / 366).rounded())
 ctx.setBlendMode(.overlay)
-ctx.setStrokeColor(NSColor.white.cgColor)
+ctx.setStrokeColor(NSColor(white: 1, alpha: 0.45).cgColor)   // at full strength it read as a solid white line (leo: less intense); the phone's copy matches
 ctx.setLineWidth(hairline * 2)
 ctx.addPath(CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
 ctx.strokePath()

@@ -218,7 +218,7 @@ struct CameraPreview: UIViewRepresentable {
             video.videoGravity = .resizeAspectFill
             layer.addSublayer(video)
             edge.fillColor = nil
-            edge.strokeColor = UIColor.white.cgColor
+            edge.strokeColor = UIColor.white.withAlphaComponent(FrameMetrics.hairlineStrength).cgColor
             edge.compositingFilter = "overlayBlendMode"
             layer.addSublayer(edge)
         }

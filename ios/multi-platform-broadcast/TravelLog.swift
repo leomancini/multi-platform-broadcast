@@ -148,6 +148,8 @@ struct FrameMetrics {
     var height: CGFloat { topBand + photoHeight + bottomBand }
     /// the line of white just inside the photo's edge: 2pt when the frame fills a 402pt wide screen
     var hairline: CGFloat { photoWidth * 2 / 366 }
+    /// how strongly that line is blended in; `frame/travel-log.swift` uses the same figure
+    static let hairlineStrength: CGFloat = 0.45
 
     /// `aspect` is the photo's height over its width
     init(width: CGFloat, aspect: CGFloat, rows: [[String]]) {
@@ -197,7 +199,7 @@ struct TravelLogFrame<Photo: View>: View {
                 .frame(width: metrics.photoWidth, height: metrics.photoHeight)
                 .clipShape(shape)
                 // a hairline of white just inside the photo's edge, lightening what is under it
-                .overlay { if hairline { shape.strokeBorder(.white, lineWidth: metrics.hairline).blendMode(.overlay) } }
+                .overlay { if hairline { shape.strokeBorder(.white.opacity(FrameMetrics.hairlineStrength), lineWidth: metrics.hairline).blendMode(.overlay) } }
             if rows.count > 1 {
                 line(rows[1], titled: false).frame(height: metrics.bottomBand)
             } else {
