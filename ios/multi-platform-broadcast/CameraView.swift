@@ -12,7 +12,6 @@ struct CameraView: View {
     @State private var loading = false
     @State private var drafts: [DraftPhoto]?
     @State private var notice: Notice?
-    @State private var confirmUnpair = false
 
     struct Notice: Equatable { let text: String; let good: Bool }
 
@@ -58,30 +57,12 @@ struct CameraView: View {
             }
             #endif
         }
-        .confirmationDialog("Unpair this phone?", isPresented: $confirmUnpair, titleVisibility: .visible) {
-            Button("Unpair", role: .destructive) { unpair() }
-        } message: {
-            Text("You'll need a new code from the Mac to pair again. To fully revoke access, also run `multi-platform-broadcast-remote revoke all` on the Mac.")
-        }
     }
 
     private var cameraScreen: some View {
         VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                Menu {
-                    Button("Refresh recipients") { Task { _ = try? await API.recipients() } }
-                    Button("Unpair this phone", role: .destructive) { confirmUnpair = true }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 36, height: 36)
-                        .background(.white.opacity(0.14), in: Circle())
-                }
-                .tint(.white)
-            }
-            .padding(.horizontal, 16)
-            .frame(height: Self.barHeight)
+            // empty, but it keeps the frame where the share screen has it under its close button
+            Color.clear.frame(height: Self.barHeight)
 
             // the frame is drawn here on the phone, the same way the mac will draw the photo that
             // is sent, and the minute ticks over as it would on the photo
@@ -232,9 +213,4 @@ struct CameraView: View {
         }
     }
 
-    private func unpair() {
-        DeviceKey.delete()
-        UserDefaults.standard.removeObject(forKey: "recipients")
-        UserDefaults.standard.set("", forKey: "deviceID")
-    }
 }
