@@ -142,6 +142,10 @@ struct API {
         var req = URLRequest(url: baseURL.appendingPathComponent(path))
         req.httpMethod = method
         req.httpBody = body
+        // the mac answers a send only once the app it drives has finished, and gives that up to
+        // two minutes: wechat alone can take most of a minute to find a chat. waiting less than
+        // that reads a slow send as an unreachable mac, and the recipients after it are never tried
+        if path == "/send" { req.timeoutInterval = 150 }
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(device, forHTTPHeaderField: "X-Device")
         req.setValue(timestamp, forHTTPHeaderField: "X-Timestamp")
