@@ -183,7 +183,7 @@ struct CameraView: View {
                 .frame(width: 54, height: 54)
                 .background(.white.opacity(0.14), in: Circle())
             }
-            .tint(.white)
+            .buttonStyle(PressStyle())
             .disabled(loading)
             .accessibilityLabel("Choose photos")
 
@@ -221,7 +221,7 @@ struct CameraView: View {
                     .frame(width: 54, height: 54)
                     .background(.white.opacity(0.14), in: Circle())
             }
-            .tint(.white)
+            .buttonStyle(PressStyle())
             .disabled(camera.access != .allowed)
             .accessibilityLabel("Switch camera")
         }
@@ -270,6 +270,24 @@ struct CameraView: View {
 
 /// the shutter: a white ring around a white disc. while it is pressed the disc shrinks inside
 /// the ring, as the system camera's does, and springs back on release
+/// every button in the app answers a press the same way: the whole of it, ring and all, shrinks
+/// a little and greys, and springs back when let go
+struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Pressed(configuration: configuration) }
+
+    private struct Pressed: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            configuration.label
+                .foregroundStyle(.white)
+                .scaleEffect(configuration.isPressed ? 0.9 : 1)
+                .opacity(configuration.isPressed ? 0.6 : enabled ? 1 : 0.4)
+                .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+        }
+    }
+}
+
 private struct ShutterStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         ZStack {

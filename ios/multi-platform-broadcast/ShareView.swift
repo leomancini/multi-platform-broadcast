@@ -82,7 +82,7 @@ struct ShareView: View {
                             .frame(width: 54, height: 54)
                             .background(.white.opacity(0.14), in: Circle())
                     }
-                    .tint(.white)
+                    .buttonStyle(PressStyle())
                     .disabled(sending)
                     .accessibilityLabel("Discard")
 
@@ -111,7 +111,7 @@ struct ShareView: View {
                         }
                         .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
                     // not `.disabled`, which would dim the whole button: it just doesn't take taps
                     .allowsHitTesting(!(sending || chosen.isEmpty || photos.isEmpty))
                     .accessibilityLabel(failure == nil ? "Send" : "Try again")
@@ -139,7 +139,7 @@ struct ShareView: View {
                         .padding(.vertical, 6)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressStyle())
                     .disabled(sending)
                     .offset(y: 16)
                 }
