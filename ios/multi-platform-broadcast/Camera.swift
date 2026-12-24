@@ -19,7 +19,8 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
     private let queue = DispatchQueue(label: "gd.leo.multi-platform-broadcast.camera")
     private let output = AVCapturePhotoOutput()
     private var input: AVCaptureDeviceInput?
-    private var rotation: AVCaptureDevice.RotationCoordinator?
+    /// upright on a portrait screen, for the viewfinder and the photo alike
+    static let portrait: CGFloat = 90
     private var position: AVCaptureDevice.Position = .back
     private var configured = false
     private let locations = CLLocationManager()
@@ -88,7 +89,6 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
             session.addInput(next)
             input = next
             self.position = position
-            rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
         } else if let previous {
             session.addInput(previous)
         }
@@ -113,10 +113,9 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
                 return
             }
             // the photo is taken the way the viewfinder shows it: upright on the app's portrait screen,
-            // however the phone is turned, so what is sent is what was framed
-            if let angle = self.rotation?.videoRotationAngleForHorizonLevelPreview, connection.isVideoRotationAngleSupported(angle) {
-                connection.videoRotationAngle = angle
-            }
+            // however the phone is turned, so what is sent is what was framed. the sensor's own picture
+            // is landscape, and portrait is a quarter turn from it
+            if connection.isVideoRotationAngleSupported(Self.portrait) { connection.videoRotationAngle = Self.portrait }
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
             settings.photoQualityPrioritization = .balanced
             self.output.capturePhoto(with: settings, delegate: self)
@@ -231,6 +230,9 @@ struct CameraPreview: UIViewRepresentable {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             video.frame = bounds
+            if let connection = video.connection, connection.isVideoRotationAngleSupported(CameraModel.portrait), connection.videoRotationAngle != CameraModel.portrait {
+                connection.videoRotationAngle = CameraModel.portrait
+            }
             edge.frame = bounds
             edge.lineWidth = hairline
             // the stroke sits wholly inside the edge
