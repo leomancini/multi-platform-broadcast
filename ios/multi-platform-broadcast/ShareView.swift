@@ -311,7 +311,10 @@ struct ShareView: View {
         var failed: [String] = []
         var reason = ""
         for (index, name) in targets.enumerated() {
-            progress = targets.count == 1 ? "Sending to \(name.recipientLabel)" : "Sending to \(name.recipientLabel) · \(index + 1) of \(targets.count)"
+            // just the app it is going out over now: "Sending to WhatsApp…"
+            let apps = ["imessage": "iMessage", "whatsapp": "WhatsApp", "telegram": "Telegram", "wechat": "WeChat"]
+            let kinds = (UserDefaults.standard.dictionary(forKey: "kinds") as? [String: String]) ?? [:]
+            progress = "Sending to \(kinds[name].flatMap { apps[$0] } ?? name.recipientLabel)…"
             do {
                 for photo in photos {
                     guard let file = photo.framedFile else { throw APIError.message("Couldn't draw the frame") }
