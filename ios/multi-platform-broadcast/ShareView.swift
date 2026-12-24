@@ -34,31 +34,34 @@ struct ShareView: View {
     @State private var unsaved = false
 
     var body: some View {
-        // the frame stays where the camera had it, at the top and as wide as the screen, and the
-        // buttons are centred in the height left under it
+        // the frame stays where the camera had it: as wide as the screen and centred in the height
+        // above the strip of buttons at the bottom
         GeometryReader { space in
             let room = CGSize(width: space.size.width, height: max(space.size.height - CameraView.controlsHeight, 0))
             VStack(spacing: 0) {
                 TabView(selection: $page) {
                     ForEach(photos) { photo in
-                        preview(photo, in: room)
-                            .frame(maxHeight: .infinity, alignment: .top)
-                            .tag(Optional(photo.id))
+                        preview(photo, in: room).tag(Optional(photo.id))
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
-                .frame(height: photos.map { frameSize($0, in: room).height }.max() ?? 0)
-
-                VStack(spacing: 10) {
-                    if let failure {
-                        Label(failure, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(.orange)
-                            .multilineTextAlignment(.center)
-                    } else if photos.count > 1, let index = photos.firstIndex(where: { $0.id == page }) {
-                        Text("\(index + 1) of \(photos.count)").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                .frame(height: room.height)
+                .overlay(alignment: .bottom) {
+                    Group {
+                        if let failure {
+                            Label(failure, systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                                .multilineTextAlignment(.center)
+                        } else if photos.count > 1, let index = photos.firstIndex(where: { $0.id == page }) {
+                            Text("\(index + 1) of \(photos.count)").fontWeight(.medium).foregroundStyle(.secondary)
+                        }
                     }
+                    .font(.footnote)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 6)
+                }
 
+                VStack(spacing: 8) {
                     HStack(spacing: 12) {
                         Button { onClose(nil) } label: {
                             Image(systemName: "xmark")
@@ -104,7 +107,8 @@ struct ShareView: View {
                     .disabled(sending)
                 }
                 .padding(.horizontal, 24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity)
+                .frame(height: CameraView.controlsHeight)
             }
             .frame(width: space.size.width, height: space.size.height)
         }
@@ -151,7 +155,7 @@ struct ShareView: View {
             let width = min(room.width, (room.height * framed.size.width / framed.size.height).rounded(.down))
             return CGSize(width: width, height: width * framed.size.height / framed.size.width)
         }
-        let metrics = FrameMetrics.fitting(room, aspect: photo.plain.size.height / photo.plain.size.width, rows: photo.caption.rows)
+        let metrics = FrameMetrics.fitting(room, rows: photo.caption.rows)
         return CGSize(width: metrics.width, height: metrics.height)
     }
 
@@ -162,7 +166,7 @@ struct ShareView: View {
             Image(uiImage: framed).resizable().frame(width: size.width, height: size.height)
         } else {
             let rows = photo.caption.rows
-            TravelLogFrame(metrics: .fitting(room, aspect: photo.plain.size.height / photo.plain.size.width, rows: rows), rows: rows) {
+            TravelLogFrame(metrics: .fitting(room, rows: rows), rows: rows) {
                 Image(uiImage: photo.plain).resizable().scaledToFill()
             }
         }
@@ -213,7 +217,7 @@ struct ShareView: View {
     /// the phone's own drawing of the frame as a jpeg, for when the mac's never arrived
     @MainActor private func drawnFrame(_ photo: DraftPhoto) -> Data? {
         let rows = photo.caption.rows
-        let metrics = FrameMetrics(width: 400, aspect: photo.plain.size.height / photo.plain.size.width, rows: rows)
+        let metrics = FrameMetrics(width: 400, rows: rows)
         let renderer = ImageRenderer(content: TravelLogFrame(metrics: metrics, rows: rows) {
             Image(uiImage: photo.plain).resizable().scaledToFill()
         })

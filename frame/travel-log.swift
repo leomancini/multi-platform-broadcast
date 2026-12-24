@@ -141,6 +141,13 @@ guard ["both", "below", "above", "two-below"].contains(layout) else { fail("layo
 // 3:4 bubble messages shows). a photo that would make it taller is cropped, top and bottom evenly.
 // 0 means no limit.
 let tallest: CGFloat? = a.count > 4 ? Double(a[4]).flatMap { $0 > 0 ? CGFloat($0) : nil } : nil
+// the photo is always exactly square: the middle of it, cropped evenly from the long sides. the
+// phone's camera shows the same square (ios/multi-platform-broadcast/TravelLog.swift), so what is
+// framed there is what is sent, on every channel
+do {
+  let side = min(photo.width, photo.height)
+  if photo.width != photo.height, let square = photo.cropping(to: CGRect(x: (photo.width - side) / 2, y: (photo.height - side) / 2, width: side, height: side)) { photo = square }
+}
 let pw = CGFloat(photo.width)
 var ph = CGFloat(photo.height)
 // the photo's corners are made concentric with the rounded corners the chat app gives the whole
@@ -200,12 +207,9 @@ let W = pw + pad * 2
 let hiddenShare: CGFloat = a.count > 5 ? min(max(CGFloat(Double(a[5]) ?? 0), 0), 0.5) : 0
 let hidden = tallest.map { (W * $0 * hiddenShare).rounded(.up) }
   ?? ((topBand + ph + bottomBand) * hiddenShare / (1 - hiddenShare)).rounded(.up)
-// every app gets the same crop of the photo, and it is the crop the phone's camera shows. messages
-// is the strictest: it shows a photo no taller than 3:4 and hides the bottom 2.08% of that, so the
-// frame without any gap may be at most 3:4 less that share, and a taller photo is cropped top and
-// bottom evenly to fit. the gap an app needs (messages, whatsapp) is then added underneath, which
-// changes the image's height but not the photo. ios/multi-platform-broadcast/TravelLog.swift has
-// the same rule
+// messages shows a photo no taller than 3:4 and hides the bottom 2.08% of that. with a square
+// photo the frame is well inside that, so this never crops; it stays as a guard. the gap an app
+// needs (messages, whatsapp) is added underneath, which changes the image's height, not the photo
 let standardHeight = (W * 1.3333 * (1 - 0.0208)).rounded(.down)
 if topBand + ph + bottomBand > standardHeight {
   let keep = standardHeight - topBand - bottomBand

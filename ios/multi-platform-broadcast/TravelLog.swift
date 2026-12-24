@@ -159,8 +159,7 @@ struct FrameMetrics {
     /// how strongly that line is blended in; `frame/travel-log.swift` uses the same figure
     static let hairlineStrength: CGFloat = 0.45
 
-    /// `aspect` is the photo's height over its width
-    init(width: CGFloat, aspect: CGFloat, rows: [[String]]) {
+    init(width: CGFloat, rows: [[String]]) {
         self.width = width
         pad = width * 0.045
         photoWidth = width - pad * 2
@@ -180,17 +179,16 @@ struct FrameMetrics {
         // a line of text with room around it: 4.407 and 4.4 text sizes tall
         topBand = s * (1.5 + 1.55 + 0.65 + 0.707)
         bottomBand = rows.count > 1 ? s * (1.5 + 1.55 + 0.85 + 0.5) : pad
-        // the frame is never taller than messages will show whole (3:4, less the 2.08% it hides at the
-        // bottom); a taller photo is cropped top and bottom to fit. the mac applies the same rule on
-        // every channel, so this is the crop that is sent
-        photoHeight = min(photoWidth * aspect, width * 1.3333 * (1 - 0.0208) - topBand - bottomBand)
+        // the photo is always exactly square: the mac crops every photo it sends to the middle square,
+        // on every channel, so this is the crop that is sent
+        photoHeight = photoWidth
     }
 
     /// the widest the frame can be drawn inside that space
-    static func fitting(_ space: CGSize, aspect: CGFloat, rows: [[String]]) -> FrameMetrics {
-        let full = FrameMetrics(width: space.width, aspect: aspect, rows: rows)
+    static func fitting(_ space: CGSize, rows: [[String]]) -> FrameMetrics {
+        let full = FrameMetrics(width: space.width, rows: rows)
         guard full.height > space.height, space.height > 0 else { return full }
-        return FrameMetrics(width: (space.width * space.height / full.height).rounded(.down), aspect: aspect, rows: rows)
+        return FrameMetrics(width: (space.width * space.height / full.height).rounded(.down), rows: rows)
     }
 }
 

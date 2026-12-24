@@ -20,10 +20,8 @@ struct CameraView: View {
     struct Notice: Equatable { let text: String; let good: Bool }
 
     private static let allowedExtensions: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp", "tiff"]
-    /// the least height both screens keep under the frame for their buttons
-    static let controlsHeight: CGFloat = 150
-    /// the camera's photos are 3 wide by 4 tall
-    private static let aspect: CGFloat = 4.0 / 3.0
+    /// the strip at the bottom of both screens that holds their buttons
+    static let controlsHeight: CGFloat = 116
 
     var body: some View {
         ZStack {
@@ -80,8 +78,8 @@ struct CameraView: View {
         return saved.isEmpty ? TravelLog.usualTitle : String(saved.prefix(TravelLog.titleLimit))
     }
 
-    /// the frame sits at the top of the screen, as wide as the screen, and the buttons are centred
-    /// in whatever height is left under it
+    /// the buttons sit in a strip at the bottom, and the frame, as wide as the screen, is centred
+    /// in the height above them
     private var cameraScreen: some View {
         GeometryReader { space in
             // the frame is drawn here on the phone, the same way the mac will draw the photo that
@@ -89,27 +87,28 @@ struct CameraView: View {
             TimelineView(.everyMinute) { time in
                 let caption = FrameCaption(title: title, when: TravelLog.when(time.date), place: camera.place, weather: camera.weather)
                 let room = CGSize(width: space.size.width, height: max(space.size.height - Self.controlsHeight, 0))
-                let metrics = FrameMetrics.fitting(room, aspect: Self.aspect, rows: caption.rows)
+                let metrics = FrameMetrics.fitting(room, rows: caption.rows)
                 let live = camera.access == .allowed || camera.access == .unknown
                 VStack(spacing: 0) {
                     TravelLogFrame(metrics: metrics, rows: caption.rows, hairline: !live, onTitleTap: {
                         typedTitle = title
                         editingTitle = true
                     }) { viewfinder(metrics) }
-                    controls
-                        .padding(.horizontal, 36)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay(alignment: .top) {
+                        .overlay(alignment: .bottom) {
                             if let notice {
                                 Label(notice.text, systemImage: notice.good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                                     .foregroundStyle(notice.good ? .green : .orange)
                                     .font(.subheadline.weight(.medium))
                                     .lineLimit(1)
                                     .padding(.horizontal, 20)
-                                    .padding(.top, 10)
+                                    .padding(.bottom, 6)
                                     .transition(.opacity)
                             }
                         }
+                    controls
+                        .padding(.horizontal, 36)
+                        .frame(height: Self.controlsHeight)
                 }
                 .frame(width: space.size.width, height: space.size.height)
             }
