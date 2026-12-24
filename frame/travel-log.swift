@@ -174,7 +174,7 @@ func fits(_ s: CGFloat) -> Bool {
   }
 }
 // as big as fits, up to a ceiling; every line uses the same size
-var size = (pw * (split ? 0.032 : 0.030)).rounded()
+var size = (pw * (split ? 0.036 : 0.034)).rounded()   // the phone's copy uses the same ceilings
 if uniform { size = min(size, (pad * 0.62).rounded()) }  // the text has to sit inside the border
 while !fits(size) && size > 8 { size -= 1 }
 

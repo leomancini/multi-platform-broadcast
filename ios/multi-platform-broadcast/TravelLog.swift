@@ -167,7 +167,7 @@ struct FrameMetrics {
                 return text + s * 1.2 * CGFloat(row.count - 1) <= lineWidth
             }
         }
-        var s = photoWidth * (rows.count > 1 ? 0.032 : 0.030)
+        var s = photoWidth * (rows.count > 1 ? 0.036 : 0.034)
         while !fits(s) && s > photoWidth * 0.004 { s -= photoWidth * 0.0005 }
         size = s
         // a line of text with room around it: 4.407 and 4.4 text sizes tall
