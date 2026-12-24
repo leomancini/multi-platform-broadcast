@@ -324,9 +324,7 @@ struct ShareView: View {
         }
         sending = false
         if failed.isEmpty {
-            let what = photos.count == 1 ? "Sent" : "Sent \(photos.count) photos"
-            let whom = everyone ? "everyone" : targets.count <= 2 ? targets.joined(separator: " and ") : "\(targets.count) people"
-            onClose("\(what) to \(whom)" + (unsaved ? ", not saved to Photos" : ""))
+            onClose("Sent" + (unsaved ? ", not saved to Photos" : ""))
         } else {
             choseEveryone = false
             selected = Set(failed)

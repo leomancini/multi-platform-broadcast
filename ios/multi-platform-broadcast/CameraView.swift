@@ -112,8 +112,14 @@ struct CameraView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay(alignment: .bottom) {
                             if let notice {
-                                Label(notice.text, systemImage: notice.good ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                    .foregroundStyle(notice.good ? .green : .orange)
+                                // good news is just its words; trouble gets a warning sign
+                                Group {
+                                    if notice.good {
+                                        Text(notice.text).foregroundStyle(.secondary)
+                                    } else {
+                                        Label(notice.text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                    }
+                                }
                                     .font(.subheadline.weight(.medium))
                                     .lineLimit(1)
                                     .padding(.horizontal, 20)
