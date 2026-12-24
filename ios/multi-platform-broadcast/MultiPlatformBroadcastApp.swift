@@ -9,7 +9,7 @@ struct MultiPlatformBroadcastApp: App {
             if deviceID.isEmpty {
                 PairView()
             } else {
-                SendView()
+                CameraView()
             }
         }
     }

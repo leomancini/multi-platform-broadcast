@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSCameraUsageDescription</key>
+  <string>to take the photos you share.</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>to add where a photo was taken, so its travel log frame can show the place and the weather.</string>
   <!-- the receiver is plain http, but only inside the tailscale tunnel (which encrypts it) -->
   <key>NSAppTransportSecurity</key>
   <dict>

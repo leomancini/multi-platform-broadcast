@@ -30,7 +30,18 @@ struct API {
     private struct PairRequest: Encodable { let code: String; let publicKey: String; let name: String }
     private struct PairResponse: Decodable { let device: String; let recipients: [String]; let photoOnly: [String]? }
     private struct RecipientsResponse: Decodable { let recipients: [String]; let photoOnly: [String]? }
-    private struct SendRequest: Encodable { let to: String; let images: [OutgoingImage] }   // images only, no text field
+    // images only, no text field. a photo goes either as its file or as the id the mac gave it at preview time
+    private struct SendRequest: Encodable { let to: String; let images: [OutgoingImage]; let photos: [String] }
+    private struct PreviewRequest: Encodable { let image: OutgoingImage }
+    private struct PreviewResponse: Decodable { let photo: String; let preview: String }
+
+    /// the receiver's address. the simulator can be pointed at a test receiver with `-baseURL <url>`
+    static var baseURL: URL {
+        #if DEBUG && targetEnvironment(simulator)
+        if let override = UserDefaults.standard.string(forKey: "baseURL"), let url = URL(string: override) { return url }
+        #endif
+        return Config.baseURL
+    }
     private struct ErrorResponse: Decodable { let error: String }
 
     static func pair(code: String) async throws -> [String] {
@@ -50,9 +61,27 @@ struct API {
         return (response.recipients, response.photoOnly ?? [])
     }
 
-    static func send(to: String, images: [OutgoingImage]) async throws {
-        let body = try JSONEncoder().encode(SendRequest(to: to, images: images))
-        _ = try await signed("POST", "/send", body: body)
+    /// uploads one photo. the mac keeps it for the sends that follow and answers with the
+    /// travel log frame it will go out in
+    static func preview(_ image: OutgoingImage) async throws -> (photo: String, framed: UIImage) {
+        let body = try JSONEncoder().encode(PreviewRequest(image: image))
+        let data = try await signed("POST", "/preview", body: body)
+        let response = try JSONDecoder().decode(PreviewResponse.self, from: data)
+        guard let jpeg = Data(base64Encoded: response.preview), let framed = UIImage(data: jpeg) else { throw APIError.message("bad preview") }
+        return (response.photo, framed)
+    }
+
+    /// sends one photo to one recipient: by its id if the mac already has it, uploading it otherwise
+    static func send(to: String, image: OutgoingImage, staged: String?) async throws {
+        if let staged {
+            do {
+                _ = try await signed("POST", "/send", body: try JSONEncoder().encode(SendRequest(to: to, images: [], photos: [staged])))
+                return
+            } catch APIError.message(let reason) where reason == "photo expired" {
+                // the mac cleared it (they last an hour): fall through and upload it again
+            }
+        }
+        _ = try await signed("POST", "/send", body: try JSONEncoder().encode(SendRequest(to: to, images: [image], photos: [])))
     }
 
     private static func signed(_ method: String, _ path: String, body: Data?) async throws -> Data {
@@ -70,7 +99,7 @@ struct API {
         let bodyHash = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
         let canonical = ["multi-platform-broadcast-v1", method, path, timestamp, nonce, bodyHash].joined(separator: "\n")
 
-        var req = URLRequest(url: Config.baseURL.appendingPathComponent(path))
+        var req = URLRequest(url: baseURL.appendingPathComponent(path))
         req.httpMethod = method
         req.httpBody = body
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

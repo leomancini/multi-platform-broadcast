@@ -32,6 +32,12 @@ const PAIRING = path.join(STATE, 'pairing.json');
 const RECIPIENTS = path.join(HOME, '.config', 'multi-platform-broadcast', 'recipients');
 const SENDER = process.env.MPB_BIN || path.join(HOME, '.local', 'bin', 'multi-platform-broadcast');
 
+const FRAME = process.env.MPB_FRAME || path.join(__dirname, '..', 'frame', 'travel-log');
+// photos the phone has uploaded for a preview wait here, so sharing one with several
+// recipients doesn't upload it again for each. anything older than an hour is cleared
+const STAGED = path.join(os.tmpdir(), 'multi-platform-broadcast-staged');
+const STAGED_MS = 60 * 60 * 1000;
+
 const MAX_BODY = 80 * 1024 * 1024;       // whole request
 const MAX_IMAGES = 20;
 const CLOCK_SKEW_MS = 2 * 60 * 1000;
@@ -204,6 +210,60 @@ function authenticate(req, urlPath) {
   return { device, sig };
 }
 
+// ---------- staged photos ----------
+
+function sweepStaged() {
+  let names = [];
+  try { names = fs.readdirSync(STAGED); } catch { return; }
+  for (const name of names) {
+    const file = path.join(STAGED, name);
+    try { if (Date.now() - fs.statSync(file).mtimeMs > STAGED_MS) fs.rmSync(file, { force: true }); } catch {}
+  }
+}
+function stagedFile(id) {
+  if (typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id)) return null;
+  let names = [];
+  try { names = fs.readdirSync(STAGED); } catch { return null; }
+  const name = names.find((n) => n.startsWith(`${id}.`) && EXTENSIONS.has(n.slice(id.length + 1)));
+  return name ? path.join(STAGED, name) : null;
+}
+
+// takes one photo, keeps it for the sends that follow, and answers with the travel log
+// frame the photo will go out in (the standard frame; imessage and whatsapp adjust it a little)
+async function handlePreview(req, res, auth) {
+  let body;
+  try { body = await readBody(req, MAX_BODY); } catch { return reply(res, 413, { error: 'too large' }); }
+  if (crypto.createHash('sha256').update(body).digest('hex') !== auth.sig.bodyHash) return reply(res, 401, { error: 'unauthorized' });
+  let json;
+  try { json = JSON.parse(body.toString('utf8')); } catch { return reply(res, 400, { error: 'bad request' }); }
+  const img = json.image || {};
+  const ext = String(img.ext || '').toLowerCase();
+  if (!EXTENSIONS.has(ext) || typeof img.data !== 'string' || !img.data) return reply(res, 400, { error: 'bad image' });
+
+  sweepStaged();
+  fs.mkdirSync(STAGED, { recursive: true, mode: 0o700 });
+  const id = crypto.randomBytes(12).toString('hex');
+  const file = path.join(STAGED, `${id}.${ext}`);
+  const framed = path.join(STAGED, `${id}.preview`);
+  fs.writeFileSync(file, Buffer.from(img.data, 'base64'), { mode: 0o600 });
+  execFile(FRAME, [file, framed], { timeout: 60000 }, (err, stdout, stderr) => {
+    if (err) {
+      fs.rmSync(file, { force: true }); fs.rmSync(framed, { force: true });
+      log(`preview for ${auth.device.id} failed:`, (stderr || err.message).trim().split('\n').pop());
+      return reply(res, 500, { error: "couldn't frame that photo" });
+    }
+    // the phone only shows it, so a smaller copy is enough
+    execFile('/usr/bin/sips', ['-Z', '1600', framed], { timeout: 30000 }, () => {
+      let preview;
+      try { preview = fs.readFileSync(framed).toString('base64'); } catch { preview = null; }
+      fs.rmSync(framed, { force: true });
+      if (!preview) { fs.rmSync(file, { force: true }); return reply(res, 500, { error: "couldn't frame that photo" }); }
+      log(`preview for ${auth.device.id}: staged ${id}`);
+      reply(res, 200, { photo: id, preview });
+    });
+  });
+}
+
 let sending = Promise.resolve();   // one send at a time
 
 async function handleSend(req, res, auth) {
@@ -217,12 +277,19 @@ async function handleSend(req, res, auth) {
   // HARD RULE: images only. a request carrying any text at all is refused whole.
   if (json.text !== undefined && json.text !== null && String(json.text) !== '') return reply(res, 400, { error: 'images only: text is never sent. nothing was sent' });
   const images = Array.isArray(json.images) ? json.images : [];
+  // photos already uploaded for a preview are named by their ids instead of being sent again
+  const photos = Array.isArray(json.photos) ? json.photos : [];
   if (!recipientNames().includes(to)) return reply(res, 400, { error: 'unknown recipient' });
-  if (images.length > MAX_IMAGES) return reply(res, 400, { error: 'too many images' });
-  if (images.length === 0) return reply(res, 400, { error: 'nothing to send' });
+  if (images.length + photos.length > MAX_IMAGES) return reply(res, 400, { error: 'too many images' });
+  if (images.length + photos.length === 0) return reply(res, 400, { error: 'nothing to send' });
+  const files = [];
+  for (const id of photos) {
+    const file = stagedFile(id);
+    if (!file) return reply(res, 410, { error: 'photo expired' });
+    files.push(file);
+  }
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-platform-broadcast-'));
-  const files = [];
   try {
     images.forEach((img, i) => {
       const ext = String(img.ext || '').toLowerCase();
@@ -261,19 +328,24 @@ function serve() {
     Promise.resolve().then(() => {
       if (req.method === 'POST' && urlPath === '/pair') return handlePair(req, res);
 
-      const known = (req.method === 'GET' && urlPath === '/recipients') || (req.method === 'POST' && urlPath === '/send');
+      const known = (req.method === 'GET' && urlPath === '/recipients') || (req.method === 'POST' && (urlPath === '/send' || urlPath === '/preview'));
       if (!known) { reply(res, 404, { error: 'not found' }); req.resume(); return; }
       if (!allow('requests', 120, 60 * 1000)) { reply(res, 429, { error: 'slow down' }); req.resume(); return; }
 
       const auth = authenticate(req, urlPath);
       if (!auth) { log(`rejected unsigned/invalid ${req.method} ${urlPath}`); return deny(req, res); }
       if (urlPath === '/recipients') { req.resume(); return reply(res, 200, { recipients: recipientNames(), photoOnly: photoOnlyNames() }); }
-      if (!allow('sends', 30, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
+      if (urlPath === '/preview') {
+        if (!allow('previews', 30, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
+        return handlePreview(req, res, auth);
+      }
+      if (!allow('sends', 60, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
       return handleSend(req, res, auth);
     }).catch((e) => { log('error', e); try { reply(res, 500, { error: 'server error' }); } catch {} });
   });
   server.headersTimeout = 15000;
   server.requestTimeout = 5 * 60 * 1000;
+  sweepStaged();
   // listen only on this mac's tailscale address, so the receiver is reachable
   // from devices on the tailnet and nowhere else (not the lan, not the internet)
   const host = process.env.MPB_BIND || tailscaleAddress();

@@ -2,6 +2,8 @@
 //   node test-client.js <base-url> pair <code>
 //   node test-client.js <base-url> recipients
 //   node test-client.js <base-url> send <to> [text] [image...]
+//   node test-client.js <base-url> preview <image> [out.jpg]     stage a photo, save its framed preview
+//   node test-client.js <base-url> send-staged <to> <photo id>...
 //   node test-client.js <base-url> attacks
 // keeps its key in ./test-key.json (delete it and revoke the device when done)
 const crypto = require('crypto');
@@ -48,6 +50,16 @@ async function call(method, urlPath, body, opts = {}) {
     const [to, text, ...files] = rest;
     const images = files.map((f) => ({ ext: path.extname(f).slice(1), data: fs.readFileSync(f).toString('base64') }));
     const r = await call('POST', '/send', text ? { to, text, images } : { to, images }); console.log(r.status, r.body);
+  } else if (cmd === 'preview') {
+    const [file, out] = rest;
+    const r = await call('POST', '/preview', { image: { ext: path.extname(file).slice(1), data: fs.readFileSync(file).toString('base64') } });
+    if (r.status !== 200) return console.log(r.status, r.body);
+    const json = JSON.parse(r.body);
+    if (out) fs.writeFileSync(out, Buffer.from(json.preview, 'base64'));
+    console.log(r.status, 'photo', json.photo, 'preview', Buffer.from(json.preview, 'base64').length, 'bytes');
+  } else if (cmd === 'send-staged') {
+    const [to, ...photos] = rest;
+    const r = await call('POST', '/send', { to, photos }); console.log(r.status, r.body);
   } else if (cmd === 'attacks') {
     const stranger = (() => { const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }); return { privateKey: privateKey.export({ format: 'pem', type: 'pkcs8' }), publicKey: publicKey.export({ format: 'der', type: 'spki' }).toString('base64') }; })();
     const body = { to: 'me', text: 'should never arrive' };

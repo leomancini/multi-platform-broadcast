@@ -1,0 +1,192 @@
+import AVFoundation
+import CoreLocation
+import ImageIO
+import SwiftUI
+
+/// the camera behind the first screen: a live preview and a shutter. photos come out as jpeg
+/// files carrying the date and, when location is allowed, where they were taken, since the
+/// travel log frame reads its place and weather from the photo itself.
+final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, CLLocationManagerDelegate {
+    enum Access { case unknown, allowed, denied, unavailable }
+
+    let session = AVCaptureSession()
+    @Published var access: Access = .unknown
+    @Published var capturing = false
+
+    private let queue = DispatchQueue(label: "gd.leo.multi-platform-broadcast.camera")
+    private let output = AVCapturePhotoOutput()
+    private var input: AVCaptureDeviceInput?
+    private var rotation: AVCaptureDevice.RotationCoordinator?
+    private var position: AVCaptureDevice.Position = .back
+    private var configured = false
+    private let locations = CLLocationManager()
+    private var location: CLLocation?
+    private var completion: ((Data?) -> Void)?
+
+    override init() {
+        super.init()
+        locations.delegate = self
+        locations.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    }
+
+    func start() {
+        #if targetEnvironment(simulator)
+        access = .unavailable   // the simulator has no camera
+        #else
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: run()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                DispatchQueue.main.async { if granted { self.run() } else { self.access = .denied } }
+            }
+        default: access = .denied
+        }
+        #endif
+    }
+
+    func stop() {
+        locations.stopUpdatingLocation()
+        queue.async { if self.session.isRunning { self.session.stopRunning() } }
+    }
+
+    private func run() {
+        if locations.authorizationStatus == .notDetermined { locations.requestWhenInUseAuthorization() }
+        locations.startUpdatingLocation()
+        queue.async {
+            if !self.configured { self.configure() }
+            let usable = self.input != nil
+            if usable && !self.session.isRunning { self.session.startRunning() }
+            DispatchQueue.main.async { self.access = usable ? .allowed : .unavailable }
+        }
+    }
+
+    private func configure() {
+        configured = true
+        session.beginConfiguration()
+        session.sessionPreset = .photo
+        if session.canAddOutput(output) {
+            session.addOutput(output)
+            output.maxPhotoQualityPrioritization = .quality
+        }
+        use(position)
+        session.commitConfiguration()
+    }
+
+    /// swaps the session's input to the camera on that side; keeps the old one if that fails
+    private func use(_ position: AVCaptureDevice.Position) {
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position),
+              let next = try? AVCaptureDeviceInput(device: device) else { return }
+        let previous = input
+        if let previous { session.removeInput(previous) }
+        if session.canAddInput(next) {
+            session.addInput(next)
+            input = next
+            self.position = position
+            rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
+        } else if let previous {
+            session.addInput(previous)
+        }
+    }
+
+    func flip() {
+        queue.async {
+            self.session.beginConfiguration()
+            self.use(self.position == .back ? .front : .back)
+            self.session.commitConfiguration()
+        }
+    }
+
+    /// takes a photo and hands back the jpeg file, or nil if it couldn't
+    func capture(_ done: @escaping (Data?) -> Void) {
+        guard access == .allowed, !capturing else { return }
+        capturing = true
+        completion = done
+        queue.async {
+            guard self.session.isRunning, let connection = self.output.connection(with: .video) else {
+                DispatchQueue.main.async { self.finish(nil) }
+                return
+            }
+            // the app's screen stays portrait, so the photo is turned to match how the phone is held
+            if let angle = self.rotation?.videoRotationAngleForHorizonLevelCapture, connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
+            let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+            settings.photoQualityPrioritization = .balanced
+            self.output.capturePhoto(with: settings, delegate: self)
+        }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        let data = error == nil ? photo.fileDataRepresentation(with: LocationStamp(location: location)) : nil
+        DispatchQueue.main.async { self.finish(data) }
+    }
+
+    private func finish(_ data: Data?) {
+        capturing = false
+        let done = completion
+        completion = nil
+        done?(data)
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations found: [CLLocation]) {
+        if let latest = found.last { location = latest }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        if status == .authorizedWhenInUse || status == .authorizedAlways { manager.startUpdatingLocation() }
+    }
+}
+
+/// writes where the phone is into the photo's metadata, the way the system camera does
+private final class LocationStamp: NSObject, AVCapturePhotoFileDataRepresentationCustomizer {
+    let location: CLLocation?
+    init(location: CLLocation?) { self.location = location }
+
+    func replacementMetadata(for photo: AVCapturePhoto) -> [String: Any]? {
+        var metadata = photo.metadata
+        // a fix older than ten minutes says where the phone was, not where the photo is
+        guard let location, abs(location.timestamp.timeIntervalSinceNow) < 600 else { return metadata }
+        let utc = DateFormatter()
+        utc.locale = Locale(identifier: "en_US_POSIX")
+        utc.timeZone = TimeZone(identifier: "UTC")
+        var gps: [String: Any] = [
+            kCGImagePropertyGPSLatitude as String: abs(location.coordinate.latitude),
+            kCGImagePropertyGPSLatitudeRef as String: location.coordinate.latitude >= 0 ? "N" : "S",
+            kCGImagePropertyGPSLongitude as String: abs(location.coordinate.longitude),
+            kCGImagePropertyGPSLongitudeRef as String: location.coordinate.longitude >= 0 ? "E" : "W",
+        ]
+        utc.dateFormat = "yyyy:MM:dd"
+        gps[kCGImagePropertyGPSDateStamp as String] = utc.string(from: location.timestamp)
+        utc.dateFormat = "HH:mm:ss"
+        gps[kCGImagePropertyGPSTimeStamp as String] = utc.string(from: location.timestamp)
+        if location.verticalAccuracy >= 0 {
+            gps[kCGImagePropertyGPSAltitude as String] = abs(location.altitude)
+            gps[kCGImagePropertyGPSAltitudeRef as String] = location.altitude >= 0 ? 0 : 1
+        }
+        metadata[kCGImagePropertyGPSDictionary as String] = gps
+        return metadata
+    }
+}
+
+/// the live picture from the camera
+struct CameraPreview: UIViewRepresentable {
+    let session: AVCaptureSession
+
+    final class Surface: UIView {
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    }
+
+    func makeUIView(context: Context) -> Surface {
+        let view = Surface()
+        view.backgroundColor = .black
+        view.preview.session = session
+        view.preview.videoGravity = .resizeAspectFill
+        return view
+    }
+
+    func updateUIView(_ view: Surface, context: Context) {}
+}

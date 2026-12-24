@@ -17,8 +17,8 @@ multi-platform-broadcast --chats <name>           find imessage group chat ids b
 - `bin/multi-platform-broadcast`: the sender. recipients are names from `~/.config/multi-platform-broadcast/recipients` (see `recipients.example`).
 - `frame/`: the travel log frame tool (swift). place names come from apple's geocoder, weather from open-meteo.
 - `channels/`: telegram, wechat and whatsapp have no scripting interface, so these drive the apps' windows through accessibility. each one checks the open chat's name before pasting and refuses to send if there is any text in the box.
-- `server/`: a small node receiver for the phone app. it listens only on the mac's tailscale address, pairs a phone with a six digit code, and only accepts requests signed by a paired phone's key.
-- `ios/`: the swiftui app. pick recipients, pick photos, send.
+- `server/`: a small node receiver for the phone app. it listens only on the mac's tailscale address, pairs a phone with a six digit code, and only accepts requests signed by a paired phone's key. it also draws the frame preview the app shows, and keeps the uploaded photo for an hour so sharing it with several recipients uploads it once.
+- `ios/`: the swiftui app. it opens on a camera (with a button to choose photos instead), shows the photo in its travel log frame, and shares it with everyone in the recipients list unless you uncheck some.
 
 ## setup
 
