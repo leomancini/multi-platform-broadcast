@@ -34,7 +34,7 @@ struct ShareView: View {
     @State private var sending = false
     @State private var progress = ""
     @State private var failure: String?
-    @State private var saved = false           // the photos go into the library once, however many tries sending takes
+    @State private var savedPhotos: Set<UUID> = []   // each photo goes into the library once, however many tries sending takes
     @State private var unsaved = false
     @State private var arrived = false          // the shutter's disc has grown into the send button
     @State private var preparing: Task<Void, Never>?   // drawing and uploading the framed photos ahead of the send
@@ -218,16 +218,24 @@ struct ShareView: View {
     /// camera hadn't found yet, draws the framed picture, and uploads it so sending is quick
     private func prepare() async {
         for photo in photos where photo.framedFile == nil {
-            var caption = photo.caption
-            if caption.place == nil || caption.weather == nil, let original = Data(base64Encoded: photo.payload.data) {
+            var draft = photo
+            if draft.caption.place == nil || draft.caption.weather == nil, let original = Data(base64Encoded: photo.payload.data) {
                 let found = await TravelLog.caption(of: original)
-                caption.place = caption.place ?? found.place
-                caption.weather = caption.weather ?? found.weather
-                caption.when = caption.when ?? found.when
+                draft.caption.place = draft.caption.place ?? found.place
+                draft.caption.weather = draft.caption.weather ?? found.weather
+                draft.caption.when = draft.caption.when ?? found.when
+            }
+            draft.framedFile = drawnFrame(draft)
+            // a photo just taken goes into the library now, as taken and framed, whether or not it
+            // is sent, and even if the screen is closed before this finishes; one chosen from the
+            // library is there already, and its framed copy is saved when it is sent
+            if draft.fromCamera, !savedPhotos.contains(draft.id) {
+                savedPhotos.insert(draft.id)
+                if !(await saveToLibrary([draft])) { unsaved = true }
             }
             guard let index = photos.firstIndex(where: { $0.id == photo.id }) else { continue }
-            photos[index].caption = caption
-            photos[index].framedFile = drawnFrame(photos[index])
+            photos[index].caption = draft.caption
+            photos[index].framedFile = draft.framedFile
             #if DEBUG && targetEnvironment(simulator)
             if UserDefaults.standard.bool(forKey: "demoLocal") { continue }   // don't upload
             #endif
@@ -247,7 +255,7 @@ struct ShareView: View {
 
     /// puts each photo in the photo library twice: as taken (unless it came from the library and is
     /// there already), and in its travel log frame. false if the library wouldn't take them
-    private func saveToLibrary() async -> Bool {
+    private func saveToLibrary(_ photos: [DraftPhoto]) async -> Bool {
         var files: [Data] = []
         for photo in photos {
             if photo.fromCamera, let original = Data(base64Encoded: photo.payload.data) { files.append(original) }
@@ -334,10 +342,11 @@ struct ShareView: View {
         failure = nil
         progress = "Getting ready"
         await preparing?.value
-        if !saved {
-            saved = true
+        let pending = photos.filter { !savedPhotos.contains($0.id) }
+        if !pending.isEmpty {
+            savedPhotos.formUnion(pending.map(\.id))
             progress = "Saving to Photos"
-            unsaved = !(await saveToLibrary())
+            if !(await saveToLibrary(pending)) { unsaved = true }
         }
         var failed: [String] = []
         var reason = ""
