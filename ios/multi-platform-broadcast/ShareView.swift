@@ -17,7 +17,12 @@ struct DraftPhoto: Identifiable {
 /// goes out; the mac only delivers it.
 /// everyone is selected to begin with; the line under the button opens the list to uncheck people.
 struct ShareView: View {
-    @State var photos: [DraftPhoto]
+    /// empty for the moment between the shutter and the photo arriving: the screen is already up,
+    /// with the send button waiting
+    @Binding var photos: [DraftPhoto]
+    /// the photo was just taken: the camera's own frame, held still, shows through from underneath
+    /// instead of a second drawing of it, so nothing changes on screen after the shutter
+    var overCamera = false
     /// called when the screen is done with: a line to show on the camera screen if photos went out, nil if not
     let onClose: (String?) -> Void
 
@@ -40,12 +45,18 @@ struct ShareView: View {
         GeometryReader { space in
             let room = CGSize(width: space.size.width, height: max(space.size.height - CameraView.controlsHeight, 0))
             VStack(spacing: 0) {
-                TabView(selection: $page) {
-                    ForEach(photos) { photo in
-                        preview(photo, in: room).tag(Optional(photo.id))
+                Group {
+                    if overCamera {
+                        Color.clear.contentShape(Rectangle())   // the camera's frame shows through; taps stop here
+                    } else {
+                        TabView(selection: $page) {
+                            ForEach(photos) { photo in
+                                preview(photo, in: room).tag(Optional(photo.id))
+                            }
+                        }
+                        .tabViewStyle(.page(indexDisplayMode: .never))
                     }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
                 .frame(height: room.height)
                 .overlay(alignment: .bottom) {
                     Group {
@@ -91,14 +102,14 @@ struct ShareView: View {
                                     Image(systemName: failure == nil ? "paperplane.fill" : "arrow.clockwise").font(.title.weight(.semibold))
                                 }
                             }
-                            .foregroundStyle(.black)
+                            // until there is something to send and someone to send it to, only the icon greys out
+                            .foregroundStyle(.black.opacity(photos.isEmpty || chosen.isEmpty ? 0.25 : 1))
                             .opacity(arrived ? 1 : 0)
                         }
-                        .opacity(sending || chosen.isEmpty ? 0.35 : 1)
                         .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(sending || chosen.isEmpty)
+                    .disabled(sending || chosen.isEmpty || photos.isEmpty)
                     .accessibilityLabel(failure == nil ? "Send" : "Try again")
 
                     Spacer()
@@ -136,13 +147,21 @@ struct ShareView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
-        .task {
-            page = photos.first?.id
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) { arrived = true }
+        // the photos are got ready as soon as they are here, which for a photo just taken is a moment after the screen
+        .task(id: photos.map(\.id)) {
+            if page == nil || !photos.contains(where: { $0.id == page }) { page = photos.first?.id }
+            guard !photos.isEmpty else { return }
             let work = Task { await prepare() }
             preparing = work
-            await refreshRecipients()
             await work.value
+        }
+        .task {
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) { arrived = true }
+            await refreshRecipients()
+            #if DEBUG && targetEnvironment(simulator)
+            while photos.isEmpty || preparing == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            await preparing?.value
+            #endif
             #if DEBUG && targetEnvironment(simulator)
             // simulator testing only: `-demoStep sheet` opens the list, `-demoStep share` shares, `-demoSkip a,b` unchecks names first
             if let skip = UserDefaults.standard.string(forKey: "demoSkip") {
@@ -266,7 +285,7 @@ struct ShareView: View {
     /// selected (and only they do), so trying again doesn't send twice to those who got it.
     private func share() async {
         let targets = chosen
-        guard !targets.isEmpty else { return }
+        guard !targets.isEmpty, !photos.isEmpty else { return }
         let everyone = targets.count == recipients.count
         sending = true
         failure = nil

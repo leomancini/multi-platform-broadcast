@@ -28,6 +28,7 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
     private let locations = CLLocationManager()
     private var location: CLLocation?
     private var completion: ((Data?) -> Void)?
+    private var shotWithFront = false
     private var placedAt: CLLocation?
     private var weatherAt: Date?
     private var lookingUp = false
@@ -120,11 +121,13 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
             // however the phone is turned, so what is sent is what was framed. the sensor's own picture
             // is landscape, and portrait is a quarter turn from it
             if connection.isVideoRotationAngleSupported(Self.portrait) { connection.videoRotationAngle = Self.portrait }
-            // the front camera's viewfinder is a mirror image, so its photo is flipped to match what was seen
+            // never mirrored here: mirroring on the connection flips the sensor's own sideways picture,
+            // which turned selfies over. the front camera's photo is flipped afterwards instead
             if connection.isVideoMirroringSupported {
                 connection.automaticallyAdjustsVideoMirroring = false
-                connection.isVideoMirrored = self.position == .front
+                connection.isVideoMirrored = false
             }
+            self.shotWithFront = self.position == .front
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
             settings.photoQualityPrioritization = .balanced
             self.output.capturePhoto(with: settings, delegate: self)
@@ -136,8 +139,38 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-        let data = error == nil ? photo.fileDataRepresentation(with: LocationStamp(location: location)) : nil
+        var data = error == nil ? photo.fileDataRepresentation(with: LocationStamp(location: location)) : nil
+        // the front camera's viewfinder is a mirror image, so its photo is flipped to match what was seen
+        if shotWithFront, let taken = data { data = Self.mirrored(taken) ?? taken }
         DispatchQueue.main.async { self.finish(data) }
+    }
+
+    /// the same photo flipped left to right, upright, keeping its date and location
+    private static func mirrored(_ data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = UIImage(data: data) else { return nil }
+        let size = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let flipped = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            context.cgContext.translateBy(x: size.width, y: 0)
+            context.cgContext.scaleBy(x: -1, y: 1)
+            image.draw(in: CGRect(origin: .zero, size: size))   // drawn upright, whatever orientation the file recorded
+        }
+        guard let pixels = flipped.cgImage else { return nil }
+        var properties = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]) ?? [:]
+        properties[kCGImagePropertyOrientation] = 1
+        if var tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+            tiff[kCGImagePropertyTIFFOrientation] = 1
+            properties[kCGImagePropertyTIFFDictionary] = tiff
+        }
+        properties[kCGImagePropertyPixelWidth] = nil
+        properties[kCGImagePropertyPixelHeight] = nil
+        properties[kCGImageDestinationLossyCompressionQuality] = 0.95
+        let out = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, pixels, properties as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? out as Data : nil
     }
 
     private func finish(_ data: Data?) {
@@ -215,6 +248,8 @@ struct CameraPreview: UIViewRepresentable {
     /// the frame's corner radius and the width of its hairline, so the hairline can be drawn here
     var radius: CGFloat = 0
     var hairline: CGFloat = 0
+    /// holds the picture still on the frame it was showing, as when the shutter has just been pressed
+    var frozen = false
 
     /// the video, and over it the frame's hairline of white just inside the edge. the hairline is
     /// overlay-blended with the picture, which swiftui's blend mode can't do over live video, so
@@ -224,6 +259,7 @@ struct CameraPreview: UIViewRepresentable {
         let edge = CAShapeLayer()
         var radius: CGFloat = 0 { didSet { setNeedsLayout() } }
         var hairline: CGFloat = 0 { didSet { setNeedsLayout() } }
+        var frozen = false { didSet { if frozen != oldValue { video.connection?.isEnabled = !frozen } } }
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -269,5 +305,6 @@ struct CameraPreview: UIViewRepresentable {
     func updateUIView(_ view: Surface, context: Context) {
         view.radius = radius
         view.hairline = hairline
+        view.frozen = frozen
     }
 }

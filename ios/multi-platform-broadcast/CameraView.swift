@@ -16,6 +16,10 @@ struct CameraView: View {
     @AppStorage("frameTitle") private var savedTitle = ""
     @State private var editingTitle = false
     @State private var blink = false
+    /// a photo has just been taken and the send screen is over the camera
+    @State private var overCamera = false
+    /// the caption the camera was showing when the shutter was pressed, kept on screen from then on
+    @State private var held: FrameCaption?
     @State private var typedTitle = ""
 
     struct Notice: Equatable { let text: String; let good: Bool }
@@ -27,20 +31,23 @@ struct CameraView: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let drafts {
-                ShareView(photos: drafts) { result in
-                    self.drafts = nil
+            // after the shutter the camera's screen stays where it is, its picture held still, and the
+            // send screen goes over it with only its buttons; chosen photos get the send screen alone
+            if drafts == nil || overCamera {
+                cameraScreen.allowsHitTesting(drafts == nil)
+            }
+            if drafts != nil {
+                ShareView(photos: Binding(get: { drafts ?? [] }, set: { if drafts != nil { drafts = $0 } }), overCamera: overCamera) { result in
+                    drafts = nil
                     picks = []
                     if let result { show(Notice(text: result, good: true)) }
                 }
-            } else {
-                cameraScreen
             }
         }
         // the keyboard comes up over the screen; nothing moves or shrinks to make room for it
         .ignoresSafeArea(.keyboard)
         .preferredColorScheme(.dark)
-        .alert("", isPresented: $editingTitle) {
+        .alert("Edit label", isPresented: $editingTitle) {
             TextField(TravelLog.usualTitle, text: $typedTitle)
                 .textInputAutocapitalization(.words)
             Button("Save") {
@@ -50,7 +57,13 @@ struct CameraView: View {
             Button("Cancel", role: .cancel) {}
         }
         .onChange(of: drafts == nil) { _, showingCamera in
-            if showingCamera { camera.start() } else { camera.stop() }
+            if showingCamera {
+                overCamera = false
+                held = nil
+                camera.start()
+            } else if !overCamera {
+                camera.stop()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { if drafts == nil { camera.start() } } else { camera.stop() }
@@ -86,12 +99,13 @@ struct CameraView: View {
             // the frame is drawn here on the phone, the same way the mac will draw the photo that
             // is sent, and the minute ticks over as it would on the photo
             TimelineView(.everyMinute) { time in
-                let caption = FrameCaption(title: title, when: TravelLog.when(time.date), place: camera.place, weather: camera.weather)
+                let live = FrameCaption(title: title, when: TravelLog.when(time.date), place: camera.place, weather: camera.weather)
+                let caption = overCamera ? (drafts?.first?.caption ?? held ?? live) : live
                 let room = CGSize(width: space.size.width, height: max(space.size.height - Self.controlsHeight, 0))
                 let metrics = FrameMetrics.fitting(room, rows: caption.rows)
-                let live = camera.access == .allowed || camera.access == .unknown
+                let showsVideo = camera.access == .allowed || camera.access == .unknown
                 VStack(spacing: 0) {
-                    TravelLogFrame(metrics: metrics, rows: caption.rows, hairline: !live, onTitleTap: {
+                    TravelLogFrame(metrics: metrics, rows: caption.rows, hairline: !showsVideo, onTitleTap: {
                         typedTitle = title
                         editingTitle = true
                     }) { viewfinder(metrics) }
@@ -119,7 +133,7 @@ struct CameraView: View {
     @ViewBuilder private func viewfinder(_ metrics: FrameMetrics) -> some View {
         switch camera.access {
         case .allowed, .unknown:
-            CameraPreview(session: camera.session, radius: metrics.radius, hairline: metrics.hairline)
+            CameraPreview(session: camera.session, radius: metrics.radius, hairline: metrics.hairline, frozen: overCamera)
                 // the shutter: the picture goes black at the instant of exposure and comes straight back,
                 // as the system camera's does
                 .overlay { Color.black.opacity(blink ? 1 : 0).allowsHitTesting(false) }
@@ -169,10 +183,20 @@ struct CameraView: View {
             Spacer()
 
             Button {
-                // the share screen opens with the caption the camera was showing when the shutter was pressed
+                // the send screen comes up at once, over the picture held still, and the photo joins it
+                // a moment later with the caption the camera was showing
                 let caption = FrameCaption(title: title, when: TravelLog.when(Date()), place: camera.place, weather: camera.weather)
+                held = caption
+                overCamera = true
+                drafts = []
                 camera.capture { data in
-                    if let data { open(data, caption: caption) } else { show(Notice(text: "Couldn't take that photo", good: false)) }
+                    guard overCamera, drafts != nil else { return }   // discarded before the photo arrived
+                    if let data, let image = UIImage(data: data) {
+                        drafts = [DraftPhoto(plain: image, caption: caption, payload: OutgoingImage(ext: "jpg", data: data.base64EncodedString()), fromCamera: true)]
+                    } else {
+                        drafts = nil
+                        show(Notice(text: "Couldn't take that photo", good: false))
+                    }
                 }
             } label: {
                 EmptyView()
