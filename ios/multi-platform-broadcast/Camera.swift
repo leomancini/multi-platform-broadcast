@@ -12,6 +12,8 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
     let session = AVCaptureSession()
     @Published var access: Access = .unknown
     @Published var capturing = false
+    /// goes up by one at the instant each photo is exposed, for the viewfinder's shutter blink
+    @Published var shutterCount = 0
     /// where the phone is and the weather there, worded as the travel log frame words them
     @Published var place: String?
     @Published var weather: String?
@@ -120,6 +122,10 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
             settings.photoQualityPrioritization = .balanced
             self.output.capturePhoto(with: settings, delegate: self)
         }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, willCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings) {
+        DispatchQueue.main.async { self.shutterCount += 1 }
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {

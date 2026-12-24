@@ -15,6 +15,7 @@ struct CameraView: View {
     /// the frame's title, changed by tapping it and kept until it is changed again
     @AppStorage("frameTitle") private var savedTitle = ""
     @State private var editingTitle = false
+    @State private var blink = false
     @State private var typedTitle = ""
 
     struct Notice: Equatable { let text: String; let good: Bool }
@@ -119,7 +120,13 @@ struct CameraView: View {
         switch camera.access {
         case .allowed, .unknown:
             CameraPreview(session: camera.session, radius: metrics.radius, hairline: metrics.hairline)
-                .overlay { if camera.capturing { Color.black.opacity(0.5) } }
+                // the shutter: the picture goes black at the instant of exposure and comes straight back,
+                // as the system camera's does
+                .overlay { Color.black.opacity(blink ? 1 : 0).allowsHitTesting(false) }
+                .onChange(of: camera.shutterCount) { _, _ in
+                    blink = true
+                    withAnimation(.easeOut(duration: 0.18).delay(0.07)) { blink = false }
+                }
         case .denied:
             placeholder("The camera is turned off for this app") {
                 Button("Open Settings") {
