@@ -376,12 +376,6 @@ struct RecipientSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    row("Everyone", checked: everyone && !regular.isEmpty) {
-                        if everyone { selected.subtract(regular) } else { selected.formUnion(regular) }
-                        choseEveryone = everyone
-                    }
-                }
                 ForEach(groups, id: \.title) { group in
                     Section(group.title) {
                         ForEach(group.names, id: \.self) { name in
