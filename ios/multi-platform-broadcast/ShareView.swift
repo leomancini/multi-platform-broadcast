@@ -380,8 +380,14 @@ struct RecipientSheet: View {
                     Section(group.title) {
                         ForEach(group.names, id: \.self) { name in
                             row(frogs.contains(name) && !testing.contains(name) ? "\(name.recipientLabel) \u{1F438}" : name.recipientLabel, checked: selected.contains(name)) {
-                                if selected.contains(name) { selected.remove(name) } else { selected.insert(name) }
-                                choseEveryone = everyone
+                                if selected.contains(name) {
+                                    selected.remove(name)
+                                } else {
+                                    selected.insert(name)
+                                    // ticking a testing target means a test: it goes to the testing targets alone
+                                    if testing.contains(name) { selected.subtract(regular) }
+                                }
+                                choseEveryone = everyone && !regular.isEmpty && selected.isDisjoint(with: testing)
                             }
                         }
                     }
