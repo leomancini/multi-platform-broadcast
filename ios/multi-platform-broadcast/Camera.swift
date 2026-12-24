@@ -114,7 +114,7 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
         // so the moment in between, when it arrives turned and jumps, isn't seen
         guard !switching else { return }
         switching = true
-        queue.asyncAfter(deadline: .now() + 0.14) {
+        queue.asyncAfter(deadline: .now() + 0.08) {
             self.session.beginConfiguration()
             self.use(self.position == .back ? .front : .back)
             self.session.commitConfiguration()
@@ -126,7 +126,7 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
             DispatchQueue.main.async {
                 self.device = device
                 self.cameraChanges += 1
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { self.switching = false }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.switching = false }
             }
         }
     }
@@ -293,7 +293,7 @@ struct CameraPreview: UIViewRepresentable {
             didSet {
                 guard covered != oldValue else { return }
                 CATransaction.begin()
-                CATransaction.setAnimationDuration(covered ? 0.12 : 0.25)
+                CATransaction.setAnimationDuration(covered ? 0.07 : 0.12)
                 video.opacity = covered ? 0 : 1
                 CATransaction.commit()
                 // over black the blended hairline disappears, so while the picture is away it is
