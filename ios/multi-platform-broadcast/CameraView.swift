@@ -40,7 +40,7 @@ struct CameraView: View {
         // the keyboard comes up over the screen; nothing moves or shrinks to make room for it
         .ignoresSafeArea(.keyboard)
         .preferredColorScheme(.dark)
-        .alert("Label", isPresented: $editingTitle) {
+        .alert("", isPresented: $editingTitle) {
             TextField(TravelLog.usualTitle, text: $typedTitle)
                 .textInputAutocapitalization(.words)
             Button("Save") {
