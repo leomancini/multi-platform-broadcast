@@ -126,15 +126,9 @@ struct CameraView: View {
                     }) { viewfinder(metrics) }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay(alignment: .bottom) {
-                            if let notice {
-                                // good news is just its words; trouble gets a warning sign
-                                Group {
-                                    if notice.good {
-                                        Text(notice.text).foregroundStyle(.secondary)
-                                    } else {
-                                        Label(notice.text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                                    }
-                                }
+                            // trouble gets a warning sign, under the frame; good news goes under the shutter
+                            if let notice, !notice.good {
+                                Label(notice.text, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                                     .font(.subheadline.weight(.medium))
                                     .lineLimit(1)
                                     .padding(.horizontal, 20)
@@ -147,6 +141,18 @@ struct CameraView: View {
                         .allowsHitTesting(drafts == nil)
                         .padding(.horizontal, 36)
                         .frame(height: Self.controlsHeight)
+                        .overlay(alignment: .bottom) {
+                            // good news ("Sent") is just its words, at the bottom of the screen under the
+                            // shutter: the same place and the same lettering as the send screen's "Sending to…"
+                            if let notice, notice.good {
+                                Text(notice.text).lineLimit(1)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 24)
+                                    .offset(y: 10)
+                                    .transition(.opacity)
+                            }
+                        }
                 }
                 .frame(width: space.size.width, height: space.size.height)
             }
