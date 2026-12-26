@@ -195,11 +195,12 @@ if (( $# > 0 )); then
     if (( $#framed )); then
       # the phone app draws the frame itself, exactly as its camera showed it,
       # so the photo is sent as it is. the one thing added is the strip of
-      # spare black two apps need under it: messages hides the bottom 7pt
-      # (2.77% of the width), and whatsapp lays its badge and the time there
+      # spare black some apps need under it: messages hides the bottom 7pt
+      # (2.77% of the width), and whatsapp and telegram lay the time there
       case $kind in
         person|chat) "$FRAME" --pad "$f" "$out" w 0.0277 2>/dev/null || die "couldn't prepare $f. nothing more sent." ;;
         whatsapp)    "$FRAME" --pad "$f" "$out" h 0.035 2>/dev/null || die "couldn't prepare $f. nothing more sent." ;;
+        telegram)    "$FRAME" --pad "$f" "$out" h 0.06 2>/dev/null || die "couldn't prepare $f. nothing more sent." ;;
         *)           cp "$f" "$out" || die "couldn't prepare $f. nothing more sent." ;;
       esac
       send "$out" || die "failed to send $f"
@@ -211,6 +212,10 @@ if (( $# > 0 )); then
     # photo (about 19pt, some 7% of its height), which landed on the place and
     # weather line, so that much spare black goes under it. no height limit
     [[ $kind == whatsapp ]] && shape=(both 0 0.035)
+    # telegram lays the message's time and ticks over the bottom right corner of a
+    # photo, in a pill whose top is some 7% of the height up, which landed on the
+    # weather. this much spare black under the bottom line lifts the text clear of it
+    [[ $kind == telegram ]] && shape=(both 0 0.06)
     "$FRAME" "$f" "$out" $shape 2>/dev/null || die "couldn't frame $f. nothing more sent."
     send "$out" || die "failed to send $f"
     echo "${rehearse:+rehearsed, not }sent ${f:t} to $who"
