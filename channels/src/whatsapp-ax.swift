@@ -5,6 +5,8 @@
 //   whatsapp-ax press <role> <label>   press it
 //   whatsapp-ax focus <role> <label>   give it keyboard focus
 //   whatsapp-ax row <chat name>        press the chat list row with exactly that name
+//   whatsapp-ax center <role> <label>  print the screen point at its middle, "x y"
+//   whatsapp-ax state                  one line on what has the keyboard and what any photo preview shows
 // exit 1 when the control isn't there. it has no way to type or send text.
 import AppKit
 import ApplicationServices
@@ -59,6 +61,23 @@ case "press" where a.count == 4:
 case "focus" where a.count == 4:
   guard let e = find(a[2], a[3]) else { exit(1) }
   exit(AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success ? 0 : 3)
+case "center" where a.count == 4:
+  guard let e = find(a[2], a[3]), let pv = attr(e, kAXPositionAttribute), let sv = attr(e, kAXSizeAttribute) else { exit(1) }
+  var p = CGPoint.zero, z = CGSize.zero
+  guard AXValueGetValue(pv as! AXValue, .cgPoint, &p), AXValueGetValue(sv as! AXValue, .cgSize, &z), z.width > 0, z.height > 0 else { exit(1) }
+  print("\(Int(p.x + z.width / 2)) \(Int(p.y + z.height / 2))"); exit(0)
+case "state":
+  // for the message when a send fails: what whatsapp was showing, so the cause can be told
+  var parts: [String] = []
+  parts.append("in front: " + clean(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"))
+  if let f = attr(root, kAXFocusedUIElementAttribute) {
+    let e = f as! AXUIElement
+    parts.append("keyboard in: " + str(e, kAXRoleAttribute) + " \"" + str(e, kAXDescriptionAttribute) + "\"")
+  } else { parts.append("keyboard in: nothing") }
+  let media = all.filter { str($0, kAXRoleAttribute) == "AXGenericElement" }.map { str($0, kAXDescriptionAttribute) }.filter { $0.contains("media item") }
+  parts.append("preview: " + (find("AXTextArea", "Caption text field") == nil ? "none" : "open") + (media.isEmpty ? "" : " (" + media.joined(separator: ", ") + ")"))
+  parts.append("send button: " + (find("AXButton", "Send") == nil ? "no" : "yes"))
+  print(parts.joined(separator: "; ")); exit(0)
 case "row" where a.count == 3:
   // rows are the buttons between the "List of chats" group and the splitter
   var inList = false
@@ -72,5 +91,5 @@ case "row" where a.count == 3:
   }
   exit(1)
 default:
-  FileHandle.standardError.write("usage: whatsapp-ax title | has|value|press|focus <role> <label> | row <chat name>\n".data(using: .utf8)!); exit(2)
+  FileHandle.standardError.write("usage: whatsapp-ax title | state | has|value|press|focus|center <role> <label> | row <chat name>\n".data(using: .utf8)!); exit(2)
 }

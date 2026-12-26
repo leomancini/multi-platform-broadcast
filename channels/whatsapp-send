@@ -56,11 +56,18 @@ saved="$(osascript -e 'try' -e 'the clipboard as text' -e 'end try' 2>/dev/null)
 restore() { [[ -n "$saved" ]] && print -rn -- "$saved" | pbcopy; }
 osascript -e 'on run {p}' -e 'set the clipboard to (POSIX file p)' -e 'end run' "${src:A}" || fail "couldn't put the photo on the clipboard. nothing sent."
 
-# whatsapp sometimes ignores a paste when the message box has only just been
-# given the cursor, so try up to three times. a retry only happens while there
-# is still no preview and the message box is still empty, so nothing doubles up
-paste() {
+# whatsapp sometimes ignores a paste, mostly on the first send after it has sat
+# idle, so try up to three times. the first try gives the message box the cursor
+# through accessibility; the later ones click in it as a hand would, which makes
+# the window take the keyboard for certain. a retry only happens with no preview
+# open and the message box still empty, so nothing doubles up
+compose_empty() { [[ -z "$("$ax" value AXTextArea "Compose message")" ]]; }
+paste() {  # paste <try>
   osascript -e 'tell application "WhatsApp" to activate' >/dev/null; sleep 0.4
+  local at
+  if (( $1 > 1 )) && [[ -x "$here/wechat-click" ]] && at="$("$ax" center AXTextArea "Compose message")"; then
+    "$here/wechat-click" ${=at}; sleep 0.4
+  fi
   "$ax" focus AXTextArea "Compose message"; sleep 0.5
   # the paste goes to whichever app is in front and whichever chat is open, so
   # check both in the same breath as the keystroke
@@ -70,16 +77,23 @@ paste() {
     -e 'keystroke "v" using command down' -e 'end tell' >/dev/null 2>&1 \
     || { restore; fail "whatsapp isn't the app in front (is the screen locked?). nothing sent."; }
 }
-pasted=""
-repeat 3; do
-  paste
-  if wait_for 8 preview_ready; then pasted=1; break; fi
-  preview_open && break
-  [[ -z "$("$ax" value AXTextArea "Compose message")" ]] || { restore; fail "something landed in the message box instead of a photo. clear it in the app. nothing sent."; }
+pasted=""; seen=""
+for try in 1 2 3; do
+  paste $try
+  if wait_for 12 preview_ready; then pasted=1; break; fi
+  seen="$("$ax" state)"
+  if preview_open; then
+    # a preview is up but it isn't one photo with a send button: it may still be
+    # loading, or a slow paste landed twice. give it a little longer, then close
+    # it and start again
+    if wait_for 6 preview_ready; then pasted=1; break; fi
+    seen="$("$ax" state)"
+    cancel_preview || { restore; fail "a photo preview is open that isn't the one photo, and it wouldn't close ($seen). cancel it in the app. nothing sent."; }
+  fi
+  compose_empty || { restore; fail "something landed in the message box instead of a photo. clear it in the app. nothing sent."; }
 done
-if [[ -z "$pasted" ]] && ! wait_for 8 preview_ready; then
-  preview_open && cancel_preview
-  restore; fail "the photo preview didn't appear. nothing sent."
+if [[ -z "$pasted" ]]; then
+  restore; fail "the photo preview didn't appear after three pastes ($seen). nothing sent."
 fi
 # for a moment after it opens, the caption box reports its placeholder as its
 # text; let it settle, then it must read empty
