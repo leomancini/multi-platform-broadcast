@@ -29,10 +29,16 @@ wait_for() {  # wait_for <tries> <command...>: retry every half second
 is_title() { [[ "$("$ax" title)" == "$title" ]]; }
 preview_open() { "$ax" has AXTextArea "Caption text field"; }
 preview_ready() { "$ax" has AXGenericElement "1 media item." && "$ax" has AXButton "Send"; }
+# closes the photo preview without sending. a press that comes while the preview
+# is still settling can be ignored, so it is tried up to three times
 cancel_preview() {
-  "$ax" press AXButton "Cancel"; sleep 0.8
-  "$ax" press AXButton "Discard" && sleep 0.5
-  ! preview_open
+  repeat 3; do
+    "$ax" press AXButton "Cancel"; sleep 0.8
+    "$ax" press AXButton "Discard" && sleep 0.5
+    preview_open || return 0
+    sleep 0.7
+  done
+  return 1
 }
 
 pgrep -xq WhatsApp || { open -a WhatsApp; sleep 4; }
