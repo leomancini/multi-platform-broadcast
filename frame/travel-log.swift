@@ -200,15 +200,24 @@ func strings(_ row: [String], _ s: CGFloat, boldFirst: Bool) -> [NSAttributedStr
     NSAttributedString(string: t.uppercased(), attributes: [.font: NSFont.monospacedSystemFont(ofSize: s, weight: .medium), .foregroundColor: (boldFirst && i == 0) ? NSColor.white : NSColor(white: 0.62, alpha: 1), .kern: s * 0.04])
   }
 }
-func fits(_ s: CGFloat) -> Bool {
-  rows.enumerated().allSatisfy { r, row in
-    strings(row, s, boldFirst: r == 0).reduce(0) { $0 + $1.size().width } + s * 1.2 * CGFloat(row.count - 1) <= lineW
-  }
-}
-// as big as fits, up to a ceiling; every line uses the same size
-var size = (pw * (split ? 0.036 : 0.034)).rounded()   // the phone's copy uses the same ceilings
+// every line uses the same size, whatever the words: the text is never made smaller to fit
+// (leo: "dont change size of text just add ellipsis"). the phone's copy uses the same sizes
+var size = (pw * (split ? 0.036 : 0.034)).rounded()
 if uniform { size = min(size, (pad * 0.62).rounded()) }  // the text has to sit inside the border
-while !fits(size) && size > 8 { size -= 1 }
+// a line too long for its width has its first item (the title, or the place) cut short with an
+// ellipsis; the others are always shown whole
+func width(_ row: [String], _ r: Int) -> CGFloat {
+  strings(row, size, boldFirst: r == 0).reduce(0) { $0 + $1.size().width } + size * 1.2 * CGFloat(row.count - 1)
+}
+let shown: [[String]] = rows.enumerated().map { r, row in
+  var row = row
+  guard var first = row.first else { return row }
+  while width(row, r) > lineW && first.count > 1 {
+    first.removeLast()
+    row[0] = first.trimmingCharacters(in: .whitespaces) + "…"
+  }
+  return row
+}
 
 let lineH = (size * 1.55).rounded()
 let outerTop = (size * 0.65).rounded()                    // extra room between the top text and the top edge
@@ -260,7 +269,7 @@ ctx.restoreGState()
 NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
 func draw(_ which: [Int], stripTop: CGFloat) {
   for (n, r) in which.enumerated() {
-    let drawn = strings(rows[r], size, boldFirst: r == 0)
+    let drawn = strings(shown[r], size, boldFirst: r == 0)
     let total = drawn.reduce(0) { $0 + $1.size().width }
     let gap = drawn.count > 1 ? (lineW - total) / CGFloat(drawn.count - 1) : 0
     var x = pad + inset
@@ -275,7 +284,7 @@ func draw(_ which: [Int], stripTop: CGFloat) {
 // in the exact middle of the strip, ignoring the empty room fonts leave for descenders
 func drawCentred(_ r: Int, stripBottom: CGFloat, stripHeight: CGFloat) {
   let font = NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
-  let drawn = strings(rows[r], size, boldFirst: r == 0)
+  let drawn = strings(shown[r], size, boldFirst: r == 0)
   let total = drawn.reduce(0) { $0 + $1.size().width }
   let gap = drawn.count > 1 ? (lineW - total) / CGFloat(drawn.count - 1) : 0
   let baseline = stripBottom + (stripHeight - font.capHeight) / 2

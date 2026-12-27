@@ -150,7 +150,7 @@ struct FrameMetrics {
     let photoHeight: CGFloat
     let radius: CGFloat       // the photo's corners: 5% of the width
     let inset: CGFloat        // the text is nudged in from the rounded corners
-    let size: CGFloat         // text size: as big as fits, the same on every line
+    let size: CGFloat         // text size: the same on every line, whatever the words. a line too long for it is cut short with an ellipsis
     let topBand: CGFloat
     let bottomBand: CGFloat
     var height: CGFloat { topBand + photoHeight + bottomBand }
@@ -165,16 +165,8 @@ struct FrameMetrics {
         photoWidth = width - pad * 2
         radius = max(width * 0.05, 1)
         inset = radius * 0.35
-        let lineWidth = photoWidth - inset * 2
-        func fits(_ s: CGFloat) -> Bool {
-            rows.allSatisfy { row in
-                let font = UIFont.monospacedSystemFont(ofSize: s, weight: .medium)
-                let text = row.reduce(CGFloat(0)) { $0 + NSAttributedString(string: $1.uppercased(), attributes: [.font: font, .kern: s * 0.04]).size().width }
-                return text + s * 1.2 * CGFloat(row.count - 1) <= lineWidth
-            }
-        }
-        var s = photoWidth * (rows.count > 1 ? 0.036 : 0.034)
-        while !fits(s) && s > photoWidth * 0.004 { s -= photoWidth * 0.0005 }
+        // the text is never made smaller to fit (leo: "dont change size of text just add ellipsis")
+        let s = photoWidth * (rows.count > 1 ? 0.036 : 0.034)
         size = s
         // a line of text with room around it: 4.407 and 4.4 text sizes tall
         topBand = s * (1.5 + 1.55 + 0.65 + 0.707)
@@ -222,17 +214,21 @@ struct TravelLogFrame<Photo: View>: View {
         .background(.black)
     }
 
-    /// one line, spread edge to edge: the first item flush with the photo's left side, the last with its right
+    /// one line, spread edge to edge: the first item flush with the photo's left side, the last with its right.
+    /// when the words are too long for the line, the first item (the title, or the place) is cut
+    /// short with an ellipsis; the others are always shown whole, a gap away from it
     private func line(_ items: [String], titled: Bool) -> some View {
         HStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                if index > 0 { Spacer(minLength: 0) }
+                if index > 0 { Spacer(minLength: metrics.size * 1.2) }
                 let text = Text(item.uppercased())
                     .font(.system(size: metrics.size, weight: .medium, design: .monospaced))
                     .kerning(metrics.size * 0.04)
                     .foregroundStyle(Color(white: titled && index == 0 ? 1 : 0.62))
                     .lineLimit(1)
-                    .fixedSize()
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: index > 0, vertical: true)
+                    .layoutPriority(index > 0 ? 1 : 0)
                 if titled, index == 0, let onTitleTap {
                     // the whole height of the strip takes the tap, not just the small letters
                     Button(action: onTitleTap) { text.frame(maxHeight: .infinity).contentShape(Rectangle()) }
