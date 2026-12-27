@@ -324,6 +324,31 @@ async function handleStage(req, res, auth) {
 
 let sending = Promise.resolve();   // one send at a time
 
+// what has gone out already: one uploaded photo goes to one name once. the phone asks again
+// for a send whose answer it never got (it was locked, or lost the mac, while the photo was
+// going out), and asking again must not send again. a send that failed is forgotten, so
+// trying it again does try again. kept for as long as the uploaded photos are
+const DELIVERED = new Map();   // "device|name|photo ids" -> { at, done: promise of true (sent) or an error string }
+function deliveryKey(device, to, photos, images) {
+  return images.length === 0 && photos.length > 0 ? `${device}|${to}|${photos.join(',')}` : null;
+}
+function sweepDelivered() {
+  for (const [key, d] of DELIVERED) if (Date.now() - d.at > STAGED_MS) DELIVERED.delete(key);
+}
+// the ones that went out are also written down, so a restart of this receiver doesn't forget them
+const DELIVERED_FILE = path.join(STATE, 'delivered.json');
+function loadDelivered() {
+  for (const [key, at] of Object.entries(readJSON(DELIVERED_FILE, {}))) {
+    if (typeof at === 'number' && Date.now() - at <= STAGED_MS) DELIVERED.set(key, { at, sent: true, done: Promise.resolve(true) });
+  }
+}
+function delivered(key, entry) {
+  if (!key) return;
+  entry.sent = true;
+  sweepDelivered();
+  try { writeJSON(DELIVERED_FILE, Object.fromEntries([...DELIVERED].filter(([, d]) => d.sent).map(([k, d]) => [k, d.at]))); } catch {}
+}
+
 async function handleSend(req, res, auth) {
   let body;
   try { body = await readBody(req, MAX_BODY); } catch { return reply(res, 413, { error: 'too large' }); }
@@ -340,6 +365,15 @@ async function handleSend(req, res, auth) {
   if (!recipientNames().includes(to)) return reply(res, 400, { error: 'unknown recipient' });
   if (images.length + photos.length > MAX_IMAGES) return reply(res, 400, { error: 'too many images' });
   if (images.length + photos.length === 0) return reply(res, 400, { error: 'nothing to send' });
+  // this photo is already with this name, or on its way there: answer with how that went
+  // (or goes) instead of sending it a second time
+  sweepDelivered();
+  const key = deliveryKey(auth.device.id, to, photos, images);
+  if (key && DELIVERED.has(key)) {
+    log(`already sent or on its way to ${to} from ${auth.device.id}: not sent again`);
+    return reply(res, 200, { ok: true, to, images: photos.length, already: true });
+  }
+
   const files = [];
   for (const id of photos) {
     const file = stagedFile(id);
@@ -365,20 +399,161 @@ async function handleSend(req, res, auth) {
   // frames its photos itself and says so, and then they go out as they are
   const args = [...(json.framed === true ? ['--framed'] : []), to, ...files];
 
-  const run = () => new Promise((resolve) => {
+  // POST /send is answered at once, before the photo has gone out. the phone app that uses
+  // it asks for one name at a time and waits for each answer, so it had to stay open and
+  // connected for the minute a round of sends takes, and a phone that was locked or lost the
+  // mac part way through reported everyone after that as failed. answered at once, the app
+  // is through its list in a few seconds and can be closed; the sending goes on here.
+  // the price: this app is never told if a send then fails. so a send that failed with
+  // nothing sent is tried again here, twice, and a failure is in the log.
+  // (POST /broadcast and /job are the full answer: one request, and the outcome can be asked for.)
+  let settle = () => {};
+  const mine = key ? { at: Date.now(), done: new Promise((resolve) => { settle = resolve; }) } : null;
+  if (key) DELIVERED.set(key, mine);
+  const waits = (process.env.MPB_RETRY_MS || '20000,60000').split(',').map(Number);   // before the second and third tries
+  const attempt = (n) => new Promise((resolve) => {
     execFile(SENDER, args, { timeout: 120000, env: withTitle(frameTitle(json.title)) }, (err, stdout, stderr) => {
-      fs.rmSync(dir, { recursive: true, force: true });
-      if (err) {
-        log(`send to ${to} from ${auth.device.id} failed:`, (stderr || err.message).trim());
-        reply(res, 500, { error: (stderr || 'send failed').trim().slice(0, 300) });
+      if (!err) {
+        fs.rmSync(dir, { recursive: true, force: true });
+        log(`sent to ${to} from ${auth.device.id}: ${files.length} image(s)${n > 1 ? ` (try ${n})` : ''}`);
+        settle(true); delivered(key, mine);
+        return resolve();
+      }
+      const error = (stderr || err.message || 'send failed').trim();
+      // only when the sender says nothing went out is it safe to try again
+      // (and with one photo: with several, the ones before the failure have gone)
+      const again = n <= waits.length && files.length === 1 && /nothing( more)? sent/.test(error) && fs.existsSync(files[0]);
+      log(`send to ${to} from ${auth.device.id} failed${again ? `, trying again in ${waits[n - 1] / 1000}s` : ' for good'}:`, error);
+      if (again) {
+        setTimeout(() => { const next = () => attempt(n + 1); sending = sending.then(next, next); }, waits[n - 1]);
       } else {
-        log(`sent to ${to} from ${auth.device.id}: ${files.length} image(s)`);
-        reply(res, 200, { ok: true, to, images: files.length });
+        fs.rmSync(dir, { recursive: true, force: true });
+        if (key && DELIVERED.get(key) === mine) DELIVERED.delete(key);
+        settle(error.slice(0, 300));
       }
       resolve();
     });
   });
-  sending = sending.then(run, run);
+  const first = () => attempt(1);
+  sending = sending.then(first, first);
+  reply(res, 200, { ok: true, to, images: files.length, queued: true });
+}
+
+// ---------- broadcasts ----------
+// the phone hands over the photos and the whole list of names in one request and can then
+// go away: the mac sends to each name in turn whether or not the phone is still there, and
+// keeps what became of each one for the phone to ask about (POST /job) when it is back.
+// asking never sends anything, so asking twice, or after a lost connection, can't double up.
+
+const JOBS = new Map();              // id -> { id, device, created, items: [{ to, state, error }] }
+const JOB_MS = 12 * 60 * 60 * 1000;  // how long a finished one is remembered
+
+function sweepJobs() {
+  for (const [id, job] of JOBS) if (Date.now() - job.created > JOB_MS && job.items.every((i) => i.state === 'sent' || i.state === 'failed')) JOBS.delete(id);
+}
+const jobView = (job) => ({
+  job: job.id,
+  done: job.items.every((i) => i.state === 'sent' || i.state === 'failed'),
+  items: job.items.map((i) => ({ to: i.to, state: i.state, ...(i.error ? { error: i.error } : {}) })),
+});
+
+async function handleBroadcast(req, res, auth) {
+  let body;
+  try { body = await readBody(req, MAX_BODY); } catch { return reply(res, 413, { error: 'too large' }); }
+  if (crypto.createHash('sha256').update(body).digest('hex') !== auth.sig.bodyHash) return reply(res, 401, { error: 'unauthorized' });
+  let json;
+  try { json = JSON.parse(body.toString('utf8')); } catch { return reply(res, 400, { error: 'bad request' }); }
+  // HARD RULE: images only. a request carrying any text at all is refused whole.
+  if (json.text !== undefined && json.text !== null && String(json.text) !== '') return reply(res, 400, { error: 'images only: text is never sent. nothing was sent' });
+  const names = [...new Set((Array.isArray(json.to) ? json.to : []).map((n) => String(n || '').toLowerCase()))];
+  const saved = recipientNames();
+  if (names.length === 0) return reply(res, 400, { error: 'no one to send to' });
+  if (names.length > 50 || names.some((n) => !saved.includes(n))) return reply(res, 400, { error: 'unknown recipient' });
+  const images = Array.isArray(json.images) ? json.images : [];
+  const photos = Array.isArray(json.photos) ? json.photos : [];
+  if (images.length + photos.length > MAX_IMAGES) return reply(res, 400, { error: 'too many images' });
+  if (images.length + photos.length === 0) return reply(res, 400, { error: 'nothing to send' });
+
+  // the photos are copied aside for this broadcast, so the hourly clearing of uploads can't
+  // take them away part way through
+  const staged = [];
+  for (const id of photos) {
+    const file = stagedFile(id);
+    if (!file) return reply(res, 410, { error: 'photo expired' });
+    staged.push(file);
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-platform-broadcast-'));
+  const files = [];
+  try {
+    staged.forEach((file, i) => {
+      const copy = path.join(dir, `photo-${i + 1}${path.extname(file)}`);
+      fs.copyFileSync(file, copy); fs.chmodSync(copy, 0o600);
+      files.push(copy);
+    });
+    images.forEach((img, i) => {
+      const ext = String(img.ext || '').toLowerCase();
+      if (!EXTENSIONS.has(ext) || typeof img.data !== 'string') throw new Error('bad image');
+      const file = path.join(dir, `photo-${staged.length + i + 1}.${ext}`);
+      fs.writeFileSync(file, Buffer.from(img.data, 'base64'), { mode: 0o600 });
+      files.push(file);
+    });
+  } catch {
+    fs.rmSync(dir, { recursive: true, force: true });
+    return reply(res, 400, { error: 'bad image' });
+  }
+
+  sweepJobs();
+  const job = { id: crypto.randomBytes(12).toString('hex'), device: auth.device.id, created: Date.now(), items: names.map((to) => ({ to, state: 'waiting' })) };
+  JOBS.set(job.id, job);
+  const env = withTitle(frameTitle(json.title));
+  const framed = json.framed === true ? ['--framed'] : [];
+  log(`broadcast ${job.id} from ${auth.device.id}: ${files.length} image(s) to ${names.join(', ')}`);
+  sweepDelivered();
+  for (const item of job.items) {
+    const key = deliveryKey(auth.device.id, item.to, photos, images);
+    const run = () => new Promise(async (resolve) => {
+      const before = key && DELIVERED.get(key);
+      if (before && (await before.done) === true) {
+        item.state = 'sent';
+        log(`already sent to ${item.to} from ${auth.device.id}: not sent again`);
+        return resolve();
+      }
+      let settle = () => {};
+      const mine = key ? { at: Date.now(), done: new Promise((r) => { settle = r; }) } : null;
+      if (key) DELIVERED.set(key, mine);
+      item.state = 'sending';
+      execFile(SENDER, [...framed, item.to, ...files], { timeout: 120000 * Math.max(1, files.length), env }, (err, stdout, stderr) => {
+        if (err) {
+          item.state = 'failed';
+          item.error = (stderr || 'send failed').trim().slice(0, 300);
+          log(`send to ${item.to} from ${auth.device.id} failed:`, (stderr || err.message).trim());
+          if (key && DELIVERED.get(key) === mine) DELIVERED.delete(key);
+          settle(item.error);
+        } else {
+          item.state = 'sent';
+          log(`sent to ${item.to} from ${auth.device.id}: ${files.length} image(s)`);
+          settle(true); delivered(key, mine);
+        }
+        resolve();
+      });
+    });
+    sending = sending.then(run, run);
+  }
+  const tidy = () => fs.rmSync(dir, { recursive: true, force: true });
+  sending = sending.then(tidy, tidy);
+  reply(res, 200, jobView(job));
+}
+
+// what became of a broadcast. only the phone that started it may ask
+async function handleJob(req, res, auth) {
+  let body;
+  try { body = await readBody(req, 4096); } catch { return reply(res, 413, { error: 'too large' }); }
+  if (crypto.createHash('sha256').update(body).digest('hex') !== auth.sig.bodyHash) return reply(res, 401, { error: 'unauthorized' });
+  let json;
+  try { json = JSON.parse(body.toString('utf8')); } catch { return reply(res, 400, { error: 'bad request' }); }
+  const job = JOBS.get(String(json.job || ''));
+  if (!job || job.device !== auth.device.id) return reply(res, 404, { error: 'unknown broadcast' });
+  reply(res, 200, jobView(job));
 }
 
 function serve() {
@@ -388,7 +563,7 @@ function serve() {
     Promise.resolve().then(() => {
       if (req.method === 'POST' && urlPath === '/pair') return handlePair(req, res);
 
-      const known = (req.method === 'GET' && urlPath === '/recipients') || (req.method === 'POST' && (urlPath === '/send' || urlPath === '/preview' || urlPath === '/stage'));
+      const known = (req.method === 'GET' && urlPath === '/recipients') || (req.method === 'POST' && (urlPath === '/send' || urlPath === '/preview' || urlPath === '/stage' || urlPath === '/broadcast' || urlPath === '/job'));
       if (!known) { reply(res, 404, { error: 'not found' }); req.resume(); return; }
       if (!allow('requests', 120, 60 * 1000)) { reply(res, 429, { error: 'slow down' }); req.resume(); return; }
 
@@ -403,13 +578,16 @@ function serve() {
         if (!allow('previews', 30, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
         return handlePreview(req, res, auth);
       }
+      if (urlPath === '/job') return handleJob(req, res, auth);
       if (!allow('sends', 60, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
+      if (urlPath === '/broadcast') return handleBroadcast(req, res, auth);
       return handleSend(req, res, auth);
     }).catch((e) => { log('error', e); try { reply(res, 500, { error: 'server error' }); } catch {} });
   });
   server.headersTimeout = 15000;
   server.requestTimeout = 5 * 60 * 1000;
   sweepStaged();
+  loadDelivered();
   // listen only on this mac's tailscale address, so the receiver is reachable
   // from devices on the tailnet and nowhere else (not the lan, not the internet)
   const host = process.env.MPB_BIND || tailscaleAddress();
