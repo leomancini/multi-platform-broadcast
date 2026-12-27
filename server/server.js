@@ -436,6 +436,7 @@ async function handleSend(req, res, auth) {
   });
   const first = () => attempt(1);
   sending = sending.then(first, first);
+  log(`taken for ${to} from ${auth.device.id}: ${files.length} image(s)`);
   reply(res, 200, { ok: true, to, images: files.length, queued: true });
 }
 
@@ -559,6 +560,8 @@ async function handleJob(req, res, auth) {
 function serve() {
   const server = http.createServer((req, res) => {
     const urlPath = (req.url || '').split('?')[0];
+    // a request that is turned away leaves a line in the log, so a send that never starts can be traced
+    res.on('finish', () => { if (res.statusCode >= 400 && res.statusCode !== 404) log(`answered ${res.statusCode} to ${req.method} ${urlPath}`); });
     if (!process.env.MPB_BIND && !isTailscale(req.socket.remoteAddress)) { req.destroy(); return; }
     Promise.resolve().then(() => {
       if (req.method === 'POST' && urlPath === '/pair') return handlePair(req, res);
