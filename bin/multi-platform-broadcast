@@ -117,6 +117,24 @@ if (( $#dry )); then
   exit 0
 fi
 
+# telegram, wechat and whatsapp are driven through their windows, and a chat left
+# open on this mac marks whatever arrives in it as read, so replies were being
+# missed on the phone. when the sends are over (or have failed) the app is hidden
+# again, and the app that was in front before comes back. hiding is all it takes
+# to undo: the next send activates the app, which shows it again
+CHAT_APPS=(Telegram WeChat WhatsApp Messages)
+front_app() { osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null | tr -d '\342\200\216'; }
+was_front=""
+put_away() {  # put_away <bundle id>
+  sleep 1   # let the app take the photo before it goes out of sight
+  osascript -e "tell application \"System Events\" to set visible of (every process whose bundle identifier is \"$1\") to false" >/dev/null 2>&1
+  # never leave another chat app in front in its place
+  local back="$was_front"
+  [[ -z "$back" || ${CHAT_APPS[(Ie)$back]} -gt 0 ]] && back=Finder
+  local now="$(front_app)"
+  [[ "$now" == "$back" ]] || osascript -e "tell application \"$back\" to activate" >/dev/null 2>&1
+}
+
 screen_locked() {
   ioreg -n Root -d1 -a 2>/dev/null | plutil -extract IOConsoleUsers xml1 -o - - 2>/dev/null | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'
 }
@@ -174,6 +192,11 @@ OSA
 }
 
 if (( $# > 0 )); then
+  case $kind in
+    telegram) was_front="$(front_app)"; trap 'put_away ru.keepcoder.Telegram' EXIT ;;
+    wechat)   was_front="$(front_app)"; trap 'put_away com.tencent.xinWeChat' EXIT ;;
+    whatsapp) was_front="$(front_app)"; trap 'put_away net.whatsapp.WhatsApp' EXIT ;;
+  esac
   # Messages can't read attachments from arbitrary folders (the send fails
   # silently), so stage copies in ~/Pictures; old copies are cleared after a week
   mkdir -p "$STAGE"
