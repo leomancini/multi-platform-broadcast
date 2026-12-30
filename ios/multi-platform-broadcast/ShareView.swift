@@ -38,6 +38,8 @@ struct ShareView: View {
     @State private var failure: String?
     @State private var savedPhotos: Set<UUID> = []   // each photo goes into the library once, however many tries sending takes
     @State private var savedLabels: [UUID: String] = [:]   // the label each photo's framed copy was saved with
+    @State private var framedAssets: [UUID: String] = [:]   // where each photo's latest framed copy is in the library
+    @State private var inAlbum: Set<String> = []            // the framed copies already put in the album
     @State private var unsaved = false
     @State private var arrived = false          // the shutter's disc has grown into the send button
     @State private var preparing: Task<Void, Never>?   // drawing and uploading the framed photos ahead of the send
@@ -209,13 +211,13 @@ struct ShareView: View {
 
     /// how big a photo's frame is drawn: as wide as the screen, narrower only if it would be too tall
     private func frameSize(_ photo: DraftPhoto, in room: CGSize) -> CGSize {
-        let metrics = FrameMetrics.fitting(room, rows: photo.caption.rows)
+        let metrics = FrameMetrics.fitting(room)
         return CGSize(width: metrics.width, height: metrics.height)
     }
 
     private func preview(_ photo: DraftPhoto, in room: CGSize) -> some View {
         let rows = photo.caption.rows
-        return TravelLogFrame(metrics: .fitting(room, rows: rows), rows: rows, onTitleTap: { if !sending { onEditLabel() } }) {
+        return TravelLogFrame(metrics: .fitting(room), rows: rows, onTitleTap: { if !sending { onEditLabel() } }) {
             Image(uiImage: photo.plain).resizable().scaledToFill()
         }
     }
@@ -234,14 +236,17 @@ struct ShareView: View {
             draft.framedFile = drawnFrame(draft)
             // the label was changed while this was being got ready: the drawing with the new one is on its way
             guard photos.first(where: { $0.id == photo.id })?.caption.title == draft.caption.title else { continue }
-            // a photo just taken goes into the library now, as taken and framed, whether or not it
-            // is sent, and even if the screen is closed before this finishes; one chosen from the
-            // library is there already, and its framed copy is saved when it is sent
+            // every photo goes into the library now, whether or not it is sent, and even if the
+            // screen is closed before this finishes: one just taken both as taken and framed, one
+            // chosen from the library (where it is already) framed only. none of this goes in the
+            // album: only the framed copy of a photo that is sent does, once it has gone.
             // if its label is changed after that, the framed copy with the new label is saved as well
-            if draft.fromCamera, savedLabels[draft.id] != draft.caption.title {
+            if savedLabels[draft.id] != draft.caption.title {
                 let first = savedPhotos.insert(draft.id).inserted
                 savedLabels[draft.id] = draft.caption.title
-                if !(await saveToLibrary([draft], asTaken: first)) { unsaved = true }
+                let saved = await saveToLibrary(draft, asTaken: first)
+                if !saved.kept { unsaved = true }
+                framedAssets[draft.id] = saved.framed
             }
             guard let index = photos.firstIndex(where: { $0.id == photo.id }), photos[index].caption.title == draft.caption.title else { continue }
             photos[index].caption = draft.caption
@@ -263,51 +268,56 @@ struct ShareView: View {
         selected = choseEveryone ? Set(names).subtracting(unticked).union(selected.intersection(unticked).intersection(names)) : selected.intersection(names)
     }
 
-    /// puts each photo in the photo library twice: as taken (unless it came from the library and is
-    /// there already), and in its travel log frame. false if the library wouldn't take them
-    private func saveToLibrary(_ photos: [DraftPhoto], asTaken: Bool = true) async -> Bool {
-        var files: [Data] = []
-        for photo in photos {
-            if asTaken, photo.fromCamera, let original = Data(base64Encoded: photo.payload.data) { files.append(original) }
-            if let framed = photo.framedFile { files.append(framed) }
+    /// puts a photo in the photo library: as taken (unless it came from the library and is there
+    /// already), and in its travel log frame. neither goes into an album here. says whether the
+    /// library took them, and where the framed copy is, for the album later
+    private func saveToLibrary(_ photo: DraftPhoto, asTaken: Bool = true) async -> (kept: Bool, framed: String?) {
+        let original = asTaken && photo.fromCamera ? Data(base64Encoded: photo.payload.data) : nil
+        guard original != nil || photo.framedFile != nil else { return (true, nil) }
+        // full access is asked for first, because the album needs it later; "add photos" alone is enough to save
+        if await PHPhotoLibrary.requestAuthorization(for: .readWrite) != .authorized {
+            let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard access == .authorized || access == .limited else { return (false, nil) }
         }
-        guard !files.isEmpty else { return true }
-        // with full access the photos also go into one album, the same one every time. without it
-        // (only "add photos" allowed) they are still saved, just not in the album: an app that may
-        // only add can't find an album again once it has made it
-        if await PHPhotoLibrary.requestAuthorization(for: .readWrite) == .authorized {
-            let album = Self.album()
-            do {
-                try await PHPhotoLibrary.shared().performChanges {
-                    let made = files.compactMap { file -> PHObjectPlaceholder? in
-                        let request = PHAssetCreationRequest.forAsset()
-                        request.addResource(with: .photo, data: file, options: nil)
-                        return request.placeholderForCreatedAsset
-                    }
-                    let into = album.flatMap { PHAssetCollectionChangeRequest(for: $0) }
-                        ?? PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: Self.albumTitle)
-                    into.addAssets(made as NSArray)
-                }
-                return true
-            } catch {
-                return false
-            }
-        }
-        let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard access == .authorized || access == .limited else { return false }
+        var framed: String?
         do {
             try await PHPhotoLibrary.shared().performChanges {
-                for file in files { PHAssetCreationRequest.forAsset().addResource(with: .photo, data: file, options: nil) }
+                if let original { PHAssetCreationRequest.forAsset().addResource(with: .photo, data: original, options: nil) }
+                if let file = photo.framedFile {
+                    let request = PHAssetCreationRequest.forAsset()
+                    request.addResource(with: .photo, data: file, options: nil)
+                    framed = request.placeholderForCreatedAsset?.localIdentifier
+                }
             }
-            return true
+            return (true, framed)
         } catch {
-            return false
+            return (false, nil)
         }
+    }
+
+    /// puts the framed copies of the photos that were sent into the album, the same one every
+    /// time. it holds nothing else: no photo as taken, and no photo that wasn't sent. without full
+    /// access (only "add photos" allowed) there is no album: an app that may only add can't find
+    /// an album again once it has made it, nor the photos it saved
+    private func addSentToAlbum() async {
+        let ids = photos.compactMap { framedAssets[$0.id] }.filter { !inAlbum.contains($0) }
+        guard !ids.isEmpty, PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else { return }
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+        guard assets.count > 0 else { return }
+        let album = Self.album()
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                let into = album.flatMap { PHAssetCollectionChangeRequest(for: $0) }
+                    ?? PHAssetCollectionChangeRequest.creationRequestForAssetCollection(withTitle: Self.albumTitle)
+                into.addAssets(assets)
+            }
+            inAlbum.formUnion(ids)
+        } catch {}
     }
 
     static let albumTitle = "Travel Log"
 
-    /// the album the app's photos are kept in, if it has been made already: the first of the
+    /// the album the sent photos are kept in, if it has been made already: the first of the
     /// user's own albums with that name
     private static func album() -> PHAssetCollection? {
         let options = PHFetchOptions()
@@ -319,7 +329,7 @@ struct ShareView: View {
     /// around the middle of the photo at full quality
     @MainActor private func drawnFrame(_ photo: DraftPhoto) -> Data? {
         let rows = photo.caption.rows
-        let metrics = FrameMetrics(width: 600, rows: rows)
+        let metrics = FrameMetrics(width: 600)
         let scale: CGFloat = 4
         let full = photo.fromCamera ? photo.plain : (Data(base64Encoded: photo.payload.data).flatMap(UIImage.init(data:)) ?? photo.plain)
         let middle = Self.middle(of: full, pixels: CGSize(width: (metrics.photoWidth * scale).rounded(), height: (metrics.photoHeight * scale).rounded()))
@@ -353,12 +363,6 @@ struct ShareView: View {
         progress = "Getting ready"
         await preparing?.value
         if photos.contains(where: { $0.framedFile == nil }) { await prepare() }   // the label was changed a moment ago
-        let pending = photos.filter { !savedPhotos.contains($0.id) }
-        if !pending.isEmpty {
-            savedPhotos.formUnion(pending.map(\.id))
-            progress = "Saving to Photos"
-            if !(await saveToLibrary(pending)) { unsaved = true }
-        }
         var failed: [String] = []
         var reason = ""
         for (index, name) in targets.enumerated() {
@@ -381,6 +385,8 @@ struct ShareView: View {
                 }
             }
         }
+        // it went to someone, so it was sent: its framed copy joins the album
+        if failed.count < targets.count { await addSentToAlbum() }
         sending = false
         if failed.isEmpty {
             onClose("Sent" + (unsaved ? ", not saved to Photos" : ""))

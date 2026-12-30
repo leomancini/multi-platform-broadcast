@@ -10,7 +10,7 @@ struct FrameCaption: Equatable {
     var weather: String?
 
     /// the lines of text: title and date above the photo, place and weather below it.
-    /// with nothing to put below, everything goes on the one line above
+    /// with nothing to put below there is only the line above, and the strip below stays empty
     var rows: [[String]] {
         let items = [title, when, place, weather].compactMap { $0 }
         return items.count > 2 ? [Array(items.prefix(2)), Array(items.dropFirst(2))] : [items]
@@ -142,7 +142,9 @@ enum TravelLog {
 }
 
 /// the frame's measurements for a given width, in the proportions `frame/travel-log.swift` uses
-/// for its standard layout (one line above the photo, one below)
+/// for its standard layout (one line above the photo, one below).
+/// they depend on the width alone, never on the words: the strip under the photo is kept even
+/// while it is empty, so the photo doesn't change size when the place and weather arrive
 struct FrameMetrics {
     let width: CGFloat
     let pad: CGFloat          // the black border at the sides: 4.5% of the width
@@ -159,18 +161,18 @@ struct FrameMetrics {
     /// how strongly that line is blended in; `frame/travel-log.swift` uses the same figure
     static let hairlineStrength: CGFloat = 0.45
 
-    init(width: CGFloat, rows: [[String]]) {
+    init(width: CGFloat) {
         self.width = width
         pad = width * 0.045
         photoWidth = width - pad * 2
         radius = max(width * 0.05, 1)
         inset = radius * 0.35
         // the text is never made smaller to fit (leo: "dont change size of text just add ellipsis")
-        let s = photoWidth * (rows.count > 1 ? 0.036 : 0.034)
+        let s = photoWidth * 0.036
         size = s
         // a line of text with room around it: 4.407 and 4.4 text sizes tall
         topBand = s * (1.5 + 1.55 + 0.65 + 0.707)
-        bottomBand = rows.count > 1 ? s * (1.5 + 1.55 + 0.85 + 0.5) : pad
+        bottomBand = s * (1.5 + 1.55 + 0.85 + 0.5)
         // the frame is as tall as chat apps show whole: messages lays a photo out no taller than 3:4
         // and hides the bottom 2.08% of that, so the frame stops there and the photo, the middle of
         // what the camera took, gets all the height the two strips of text leave
@@ -178,10 +180,10 @@ struct FrameMetrics {
     }
 
     /// the widest the frame can be drawn inside that space
-    static func fitting(_ space: CGSize, rows: [[String]]) -> FrameMetrics {
-        let full = FrameMetrics(width: space.width, rows: rows)
+    static func fitting(_ space: CGSize) -> FrameMetrics {
+        let full = FrameMetrics(width: space.width)
         guard full.height > space.height, space.height > 0 else { return full }
-        return FrameMetrics(width: (space.width * space.height / full.height).rounded(.down), rows: rows)
+        return FrameMetrics(width: (space.width * space.height / full.height).rounded(.down))
     }
 }
 

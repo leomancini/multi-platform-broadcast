@@ -117,7 +117,7 @@ struct CameraView: View {
                 let live = FrameCaption(title: title, when: TravelLog.when(time.date), place: camera.place, weather: camera.weather)
                 let caption = overCamera ? (drafts?.first?.caption ?? held ?? live) : live
                 let room = CGSize(width: space.size.width, height: max(space.size.height - Self.controlsHeight, 0))
-                let metrics = FrameMetrics.fitting(room, rows: caption.rows)
+                let metrics = FrameMetrics.fitting(room)
                 let showsVideo = camera.access == .allowed || camera.access == .unknown
                 VStack(spacing: 0) {
                     TravelLogFrame(metrics: metrics, rows: caption.rows, hairline: !showsVideo, onTitleTap: {
