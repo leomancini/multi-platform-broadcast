@@ -18,8 +18,7 @@ struct FrameCaption: Equatable {
 }
 
 /// the travel log frame, as the phone draws it: around the live camera, on the send screen, and
-/// as the picture that is sent. `frame/travel-log.swift` on the mac draws the same frame for
-/// photos sent from its command line; the two are separate, so a change to the look belongs in both.
+/// as the picture that is sent. nothing else draws it: the mac only delivers the picture.
 enum TravelLog {
     static let usualTitle = "Leo\u{2019}s Travel Log"
     /// the longest title allowed
@@ -38,20 +37,20 @@ enum TravelLog {
         return format.string(from: date)
     }
 
-    /// the place's name, from apple's geocoder: a landmark or district, the city, and in the us the state.
-    /// the country is only named when nothing nearer is known
+    /// the place's name, from apple's geocoder: a landmark or district, then the city. the state (us)
+    /// or country is left off, unless there is nothing else to say
     static func place(at coordinate: CLLocationCoordinate2D) async -> (name: String, zone: TimeZone?)? {
         let marks = try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
         guard let mark = marks?.first else { return nil }
         var place = mark.locality ?? mark.subAdministrativeArea ?? mark.name
         if mark.isoCountryCode == "JP", mark.administrativeArea == "Tokyo" { place = "Tokyo" }
-        let region = mark.isoCountryCode == "US" ? mark.administrativeArea : nil
+        let region = mark.isoCountryCode == "US" ? mark.administrativeArea : mark.country
         let tooBroad: Set<String> = ["Long Island"]
         let landmark = mark.areasOfInterest?.first { !tooBroad.contains($0) }
         var finer = landmark ?? mark.subLocality
         if finer == place { finer = nil }
-        let name = [finer, place, region].compactMap { $0 }.joined(separator: ", ")
-        return (name.isEmpty ? mark.country : name).map { ($0, mark.timeZone) }
+        let name = [finer, place].compactMap { $0 }.joined(separator: ", ")
+        return name.isEmpty ? region.map { ($0, mark.timeZone) } : (name, mark.timeZone)
     }
 
     /// the temperature and sky at that place and hour, from open-meteo
@@ -142,8 +141,7 @@ enum TravelLog {
     }
 }
 
-/// the frame's measurements for a given width, in the proportions `frame/travel-log.swift` uses
-/// for its standard layout (one line above the photo, one below).
+/// the frame's measurements for a given width: one line above the photo, one below.
 /// they depend on the width alone, never on the words: the strip under the photo is kept even
 /// while it is empty, so the photo doesn't change size when the place and weather arrive
 struct FrameMetrics {
@@ -159,7 +157,7 @@ struct FrameMetrics {
     var height: CGFloat { topBand + photoHeight + bottomBand }
     /// the line of white just inside the photo's edge: 2pt when the frame fills a 402pt wide screen
     var hairline: CGFloat { photoWidth * 2 / 366 }
-    /// how strongly that line is blended in; `frame/travel-log.swift` uses the same figure
+    /// how strongly that line is blended in
     static let hairlineStrength: CGFloat = 0.45
 
     init(width: CGFloat) {

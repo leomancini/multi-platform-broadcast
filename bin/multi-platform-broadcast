@@ -1,33 +1,32 @@
 #!/bin/zsh
-# multi-platform-broadcast — send images from this mac over imessage (Messages.app), telegram
-# (Telegram.app), wechat (WeChat.app) or whatsapp (WhatsApp.app). images only: it cannot send text.
+# multi-platform-broadcast — delivers photos the phone app has framed, from this mac, over
+# imessage (Messages.app), telegram (Telegram.app), wechat (WeChat.app) or whatsapp
+# (WhatsApp.app). images only: it cannot send text.
 #
-#   multi-platform-broadcast <recipient> <image>...   send images
-#   multi-platform-broadcast -n ...                   dry run: show what would be sent
-#   multi-platform-broadcast --rehearse ...           telegram/wechat/whatsapp: do every step except the final send
-#   multi-platform-broadcast --framed ...             the images are already framed (the phone app's are): don't frame them again
-#   multi-platform-broadcast --list                   list saved recipients
-#   multi-platform-broadcast --chats <name>           find imessage group chat ids by name
+# the phone app is the way to send. this is the part of it that runs on the mac: the receiver
+# (server/server.js) calls it for each recipient with the photos the phone uploaded. it draws
+# no frame, so it refuses photos that don't come marked as framed (--framed).
+#
+#   multi-platform-broadcast --framed <recipient> <image>...   deliver framed photos (the receiver does this)
+#   multi-platform-broadcast --framed --rehearse ...           telegram/wechat/whatsapp: do every step except the final send
+#   multi-platform-broadcast --framed -n ...                   dry run: show what would be sent
+#   multi-platform-broadcast --list                            list saved recipients
+#   multi-platform-broadcast --chats <name>                    find imessage group chat ids by name
 #
 # <recipient> is a name from ~/.config/multi-platform-broadcast/recipients, a phone number,
 # an email address, or an imessage group chat id. saved names can also point at
 # telegram (telegram:<phone>|<chat title>), wechat (wechat:<chat name>) or
 # whatsapp (whatsapp:<chat name>, or whatsapp:<phone>|<chat name>).
-#
-# every photo goes out in the "Leo's Travel Log" frame: the photo as a rounded
-# rectangle on black, with the title and the date and time above it and the
-# place and weather below, taken from the photo's own exif data
-# (see ~/Developer/multi-platform-broadcast/frame/travel-log.swift).
 
 setopt extendedglob
 
 SCRIPT="${0:A}"
 RECIPIENTS="$HOME/.config/multi-platform-broadcast/recipients"
 CHANNELS="$HOME/Developer/multi-platform-broadcast/channels"
-FRAME="$HOME/Developer/multi-platform-broadcast/frame/travel-log"
+PAD="$HOME/Developer/multi-platform-broadcast/frame/pad"
 STAGE="$HOME/Pictures/multi-platform-broadcast"
 
-usage() { sed -n '2,18p' "$SCRIPT" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+usage() { sed -n '2,19p' "$SCRIPT" | sed 's/^# \{0,1\}//' >&2; exit 1; }
 die() { echo "multi-platform-broadcast: $*" >&2; exit 1; }
 
 zparseopts -D -E -F -- n=dry -dry-run=dry -rehearse=rehearse -framed=framed m:=msg -list=list -chats:=chats h=help -help=help || usage
@@ -59,6 +58,9 @@ fi
 (( $# >= 1 )) || usage
 who="$1"; shift
 (( $# > 0 )) || die "nothing to send: give one or more image files"
+# sending a photo of your own from the command line is gone (leo, 2026-12-31: "we just want the
+# phone as the way to send"), and with it the mac's own drawing of the frame
+(( $#framed )) || die "photos are sent from the phone app, which frames them. nothing was sent."
 
 # --- resolve recipient ---
 target=""
@@ -113,7 +115,6 @@ done
 if (( $#dry )); then
   echo "to: $who ($kind $target)"
   for f in "$@"; do echo "image: ${f:A}"; done
-  echo "frame: ${framed:+already framed}${framed:-Leo's Travel Log}"
   exit 0
 fi
 
@@ -205,41 +206,19 @@ if (( $# > 0 )); then
   run="$STAGE/$(date +%Y%m%d-%H%M%S)-$$"
   mkdir -p "$run"
   for f in "$@"; do
-    # every photo, on every channel, gets the travel log frame. the frame tool
-    # writes a new jpeg; its wording comes only from the title and the photo's
-    # exif data (date, place, weather). the title is "Leo's Travel Log" unless
-    # TRAVEL_LOG_TITLE is set (the phone app sets it; 30 characters at most)
+    # the phone app draws the frame itself, exactly as its camera showed it, so the photo is
+    # sent as it is. the one thing added is the strip of spare black some apps need under it:
+    # messages shows a photo in a bubble no taller than 3:4 and hides the bottom 7pt (2.77% of
+    # the width); whatsapp lays its "hd" badge and the message's time over the bottom of a
+    # photo; telegram lays the time and ticks there in a pill whose top is some 7% of the
+    # height up, which landed on the weather
     out="$run/${f:t:r}.jpg"
-    # the frame tool crops every photo to fill a 3:4 frame, on every channel,
-    # as the phone's camera shows it. messages shows photos in a bubble no
-    # taller than 3:4, which the frame just fits, and hides the bottom 7pt of the
-    # photo (2.08% of its height), so that much spare black is left under the
-    # bottom line of text
-    if (( $#framed )); then
-      # the phone app draws the frame itself, exactly as its camera showed it,
-      # so the photo is sent as it is. the one thing added is the strip of
-      # spare black some apps need under it: messages hides the bottom 7pt
-      # (2.77% of the width), and whatsapp and telegram lay the time there
-      case $kind in
-        person|chat) "$FRAME" --pad "$f" "$out" w 0.0277 2>/dev/null || die "couldn't prepare $f. nothing more sent." ;;
-        whatsapp)    "$FRAME" --pad "$f" "$out" h 0.035 2>/dev/null || die "couldn't prepare $f. nothing more sent." ;;
-        telegram)    "$FRAME" --pad "$f" "$out" h 0.06 2>/dev/null || die "couldn't prepare $f. nothing more sent." ;;
-        *)           cp "$f" "$out" || die "couldn't prepare $f. nothing more sent." ;;
-      esac
-      send "$out" || die "failed to send $f"
-      echo "${rehearse:+rehearsed, not }sent ${f:t} to $who"
-      continue
-    fi
-    shape=(); [[ $kind == person || $kind == chat ]] && shape=(both 1.3333 0.0208)
-    # whatsapp lays its "hd" badge and the message's time over the bottom of a
-    # photo (about 19pt, some 7% of its height), which landed on the place and
-    # weather line, so that much spare black goes under it. no height limit
-    [[ $kind == whatsapp ]] && shape=(both 0 0.035)
-    # telegram lays the message's time and ticks over the bottom right corner of a
-    # photo, in a pill whose top is some 7% of the height up, which landed on the
-    # weather. this much spare black under the bottom line lifts the text clear of it
-    [[ $kind == telegram ]] && shape=(both 0 0.06)
-    "$FRAME" "$f" "$out" $shape 2>/dev/null || die "couldn't frame $f. nothing more sent."
+    case $kind in
+      person|chat) "$PAD" "$f" "$out" w 0.0277 2>/dev/null || die "couldn't prepare $f. nothing more sent." ;;
+      whatsapp)    "$PAD" "$f" "$out" h 0.035 2>/dev/null || die "couldn't prepare $f. nothing more sent." ;;
+      telegram)    "$PAD" "$f" "$out" h 0.06 2>/dev/null || die "couldn't prepare $f. nothing more sent." ;;
+      *)           cp "$f" "$out" || die "couldn't prepare $f. nothing more sent." ;;
+    esac
     send "$out" || die "failed to send $f"
     echo "${rehearse:+rehearsed, not }sent ${f:t} to $who"
   done

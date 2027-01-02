@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // multi-platform-broadcast-remote — receives signed requests from the paired phone and sends
 // photos with the `multi-platform-broadcast` script on this mac. images only: it never sends text.
+// the phone frames every photo itself; this mac draws no frame and refuses a photo that isn't framed.
 //
 //   node server.js serve            run the receiver (launchd does this)
 //   node server.js pair             open a 10 minute pairing window, print a six digit code
@@ -32,8 +33,7 @@ const PAIRING = path.join(STATE, 'pairing.json');
 const RECIPIENTS = path.join(HOME, '.config', 'multi-platform-broadcast', 'recipients');
 const SENDER = process.env.MPB_BIN || path.join(HOME, '.local', 'bin', 'multi-platform-broadcast');
 
-const FRAME = process.env.MPB_FRAME || path.join(__dirname, '..', 'frame', 'travel-log');
-// photos the phone has uploaded for a preview wait here, so sharing one with several
+// photos the phone has uploaded ahead of a send wait here, so sharing one with several
 // recipients doesn't upload it again for each. anything older than an hour is cleared
 const STAGED = path.join(os.tmpdir(), 'multi-platform-broadcast-staged');
 const STAGED_MS = 60 * 60 * 1000;
@@ -244,13 +244,6 @@ function authenticate(req, urlPath) {
   return { device, sig };
 }
 
-// the frame's title, which the phone's owner can change in the app: one short line, or '' for the usual one
-function frameTitle(value) {
-  if (typeof value !== 'string') return '';
-  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 30);
-}
-const withTitle = (title) => (title ? { ...process.env, TRAVEL_LOG_TITLE: title } : process.env);
-
 // ---------- staged photos ----------
 
 function sweepStaged() {
@@ -267,40 +260,6 @@ function stagedFile(id) {
   try { names = fs.readdirSync(STAGED); } catch { return null; }
   const name = names.find((n) => n.startsWith(`${id}.`) && EXTENSIONS.has(n.slice(id.length + 1)));
   return name ? path.join(STAGED, name) : null;
-}
-
-// takes one photo, keeps it for the sends that follow, and answers with the travel log
-// frame the photo will go out in (the standard frame; imessage and whatsapp adjust it a little)
-async function handlePreview(req, res, auth) {
-  let body;
-  try { body = await readBody(req, MAX_BODY); } catch { return reply(res, 413, { error: 'too large' }); }
-  if (crypto.createHash('sha256').update(body).digest('hex') !== auth.sig.bodyHash) return reply(res, 401, { error: 'unauthorized' });
-  let json;
-  try { json = JSON.parse(body.toString('utf8')); } catch { return reply(res, 400, { error: 'bad request' }); }
-  const img = json.image || {};
-  const ext = String(img.ext || '').toLowerCase();
-  if (!EXTENSIONS.has(ext) || typeof img.data !== 'string' || !img.data) return reply(res, 400, { error: 'bad image' });
-
-  sweepStaged();
-  fs.mkdirSync(STAGED, { recursive: true, mode: 0o700 });
-  const id = crypto.randomBytes(12).toString('hex');
-  const file = path.join(STAGED, `${id}.${ext}`);
-  const framed = path.join(STAGED, `${id}.preview`);
-  fs.writeFileSync(file, Buffer.from(img.data, 'base64'), { mode: 0o600 });
-  execFile(FRAME, [file, framed], { timeout: 60000, env: withTitle(frameTitle(json.title)) }, (err, stdout, stderr) => {
-    if (err) {
-      fs.rmSync(file, { force: true }); fs.rmSync(framed, { force: true });
-      log(`preview for ${auth.device.id} failed:`, (stderr || err.message).trim().split('\n').pop());
-      return reply(res, 500, { error: "couldn't frame that photo" });
-    }
-    // sent at full size: the phone also saves it to its photo library
-    let preview;
-    try { preview = fs.readFileSync(framed).toString('base64'); } catch { preview = null; }
-    fs.rmSync(framed, { force: true });
-    if (!preview) { fs.rmSync(file, { force: true }); return reply(res, 500, { error: "couldn't frame that photo" }); }
-    log(`preview for ${auth.device.id}: staged ${id}`);
-    reply(res, 200, { photo: id, preview });
-  });
 }
 
 // takes one photo the phone has already framed and keeps it for the sends that follow, so
@@ -360,7 +319,9 @@ async function handleSend(req, res, auth) {
   // HARD RULE: images only. a request carrying any text at all is refused whole.
   if (json.text !== undefined && json.text !== null && String(json.text) !== '') return reply(res, 400, { error: 'images only: text is never sent. nothing was sent' });
   const images = Array.isArray(json.images) ? json.images : [];
-  // photos already uploaded for a preview are named by their ids instead of being sent again
+  // the phone draws the frame; a photo that doesn't come marked as framed has none, and nothing here draws one
+  if (json.framed !== true) return reply(res, 400, { error: 'photos must be framed by the phone app. nothing was sent' });
+  // photos already uploaded are named by their ids instead of being sent again
   const photos = Array.isArray(json.photos) ? json.photos : [];
   if (!recipientNames().includes(to)) return reply(res, 400, { error: 'unknown recipient' });
   if (images.length + photos.length > MAX_IMAGES) return reply(res, 400, { error: 'too many images' });
@@ -396,8 +357,8 @@ async function handleSend(req, res, auth) {
   }
 
   // image files only; multi-platform-broadcast checks each really is an image. the phone app
-  // frames its photos itself and says so, and then they go out as they are
-  const args = [...(json.framed === true ? ['--framed'] : []), to, ...files];
+  // has framed them, and they go out as they are
+  const args = ['--framed', to, ...files];
 
   // POST /send is answered at once, before the photo has gone out. the phone app that uses
   // it asks for one name at a time and waits for each answer, so it had to stay open and
@@ -412,7 +373,7 @@ async function handleSend(req, res, auth) {
   if (key) DELIVERED.set(key, mine);
   const waits = (process.env.MPB_RETRY_MS || '20000,60000').split(',').map(Number);   // before the second and third tries
   const attempt = (n) => new Promise((resolve) => {
-    execFile(SENDER, args, { timeout: 120000, env: withTitle(frameTitle(json.title)) }, (err, stdout, stderr) => {
+    execFile(SENDER, args, { timeout: 120000 }, (err, stdout, stderr) => {
       if (!err) {
         fs.rmSync(dir, { recursive: true, force: true });
         log(`sent to ${to} from ${auth.device.id}: ${files.length} image(s)${n > 1 ? ` (try ${n})` : ''}`);
@@ -466,6 +427,7 @@ async function handleBroadcast(req, res, auth) {
   try { json = JSON.parse(body.toString('utf8')); } catch { return reply(res, 400, { error: 'bad request' }); }
   // HARD RULE: images only. a request carrying any text at all is refused whole.
   if (json.text !== undefined && json.text !== null && String(json.text) !== '') return reply(res, 400, { error: 'images only: text is never sent. nothing was sent' });
+  if (json.framed !== true) return reply(res, 400, { error: 'photos must be framed by the phone app. nothing was sent' });
   const names = [...new Set((Array.isArray(json.to) ? json.to : []).map((n) => String(n || '').toLowerCase()))];
   const saved = recipientNames();
   if (names.length === 0) return reply(res, 400, { error: 'no one to send to' });
@@ -506,8 +468,6 @@ async function handleBroadcast(req, res, auth) {
   sweepJobs();
   const job = { id: crypto.randomBytes(12).toString('hex'), device: auth.device.id, created: Date.now(), items: names.map((to) => ({ to, state: 'waiting' })) };
   JOBS.set(job.id, job);
-  const env = withTitle(frameTitle(json.title));
-  const framed = json.framed === true ? ['--framed'] : [];
   log(`broadcast ${job.id} from ${auth.device.id}: ${files.length} image(s) to ${names.join(', ')}`);
   sweepDelivered();
   for (const item of job.items) {
@@ -523,7 +483,7 @@ async function handleBroadcast(req, res, auth) {
       const mine = key ? { at: Date.now(), done: new Promise((r) => { settle = r; }) } : null;
       if (key) DELIVERED.set(key, mine);
       item.state = 'sending';
-      execFile(SENDER, [...framed, item.to, ...files], { timeout: 120000 * Math.max(1, files.length), env }, (err, stdout, stderr) => {
+      execFile(SENDER, ['--framed', item.to, ...files], { timeout: 120000 * Math.max(1, files.length) }, (err, stdout, stderr) => {
         if (err) {
           item.state = 'failed';
           item.error = (stderr || 'send failed').trim().slice(0, 300);
@@ -566,7 +526,7 @@ function serve() {
     Promise.resolve().then(() => {
       if (req.method === 'POST' && urlPath === '/pair') return handlePair(req, res);
 
-      const known = (req.method === 'GET' && urlPath === '/recipients') || (req.method === 'POST' && (urlPath === '/send' || urlPath === '/preview' || urlPath === '/stage' || urlPath === '/broadcast' || urlPath === '/job'));
+      const known = (req.method === 'GET' && urlPath === '/recipients') || (req.method === 'POST' && (urlPath === '/send' || urlPath === '/stage' || urlPath === '/broadcast' || urlPath === '/job'));
       if (!known) { reply(res, 404, { error: 'not found' }); req.resume(); return; }
       if (!allow('requests', 120, 60 * 1000)) { reply(res, 429, { error: 'slow down' }); req.resume(); return; }
 
@@ -576,10 +536,6 @@ function serve() {
       if (urlPath === '/stage') {
         if (!allow('previews', 30, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
         return handleStage(req, res, auth);
-      }
-      if (urlPath === '/preview') {
-        if (!allow('previews', 30, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }
-        return handlePreview(req, res, auth);
       }
       if (urlPath === '/job') return handleJob(req, res, auth);
       if (!allow('sends', 60, 60 * 1000)) { req.resume(); return reply(res, 429, { error: 'slow down' }); }

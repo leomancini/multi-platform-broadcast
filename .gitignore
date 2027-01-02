@@ -6,6 +6,7 @@ screenshots/
 ios/multi-platform-broadcast/Config.swift
 # compiled helpers: build with ./build.sh
 frame/travel-log
+frame/pad
 channels/wechat-click
 channels/wechat-scroll
 channels/whatsapp-ax
