@@ -257,16 +257,16 @@ struct CameraView: View {
                     }
                     .disabled(camera.access != .allowed)
                 }
-                Section("Frame Options") {
+                Section("Frame") {
                     Button("Edit Label") {
                         typedTitle = title
                         editingTitle = true
                     }
                     Toggle("Show State or Country", isOn: $showRegion)
                     Toggle("Show Grid", isOn: $showGrid)
-                    Picker("Library Photos Use", selection: $currentDetails) {
-                        Text("Photo's Date and Place").tag(false)
-                        Text("Current Date and Place").tag(true)
+                    Picker("Library Photos", selection: $currentDetails) {
+                        Text("Original Date & Place").tag(false)
+                        Text("Current Date & Place").tag(true)
                     }
                     .pickerStyle(.menu)
                 }
