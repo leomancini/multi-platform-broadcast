@@ -1,0 +1,64 @@
+#!/bin/zsh
+# builds the phone app on the home desk mac and installs it on the phone over tailscale, from
+# anywhere, with nothing to tap. run it on any mac: it sends this folder's code there first,
+# committed or not.
+#
+#   ios/send-to-phone            build and install
+#   ios/send-to-phone --page     build, and only put it on the install page
+#   ios/send-to-phone --setup    once: start the install page's server
+#
+# the install is made by roamrunctl (https://github.com/mh-mobile/RoamRun), paired once with the
+# phone under the name "phone". the phone has to be on wi-fi, with tailscale on. when it can't be
+# reached the build is still on the install page, which also works on cellular, for a tap.
+# the page is ota/ota.sh: https://github.com/vasilinoff/ios-ota-tailscale (mit), unchanged.
+set -e -o pipefail
+here="${0:A:h}"
+host="${OTA_HOST:-home-desk-mac}"
+name=multi-platform-broadcast
+work="Library/Caches/$name-ota"      # in the home folder of the mac that builds
+
+if [[ "$1" != --here ]]; then
+  ssh "$host" "mkdir -p $work/src"
+  rsync -a --delete --exclude xcuserdata "$here/" "$host:$work/src/"
+  exec ssh "$host" "$work/src/send-to-phone --here ${1:-}"
+fi
+
+# from here on, on the mac that builds
+shift
+[[ "$1" == --setup ]] && exec "$here/ota/ota.sh" serve
+cd "$HOME/$work"
+label=gd.leo.$name.build
+log="$PWD/build.log"; result="$PWD/build.result"; rm -f "$result"
+
+# the signing key is in the login keychain, which is locked to ssh, so the build runs as a
+# one-time job in the mac's logged in session
+cat > build.plist <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key><array><string>/bin/zsh</string><string>-c</string>
+    <string>cd "$PWD"; xcodebuild -quiet -project src/$name.xcodeproj -scheme $name -configuration Release -destination generic/platform=iOS -derivedDataPath dd build; echo \$? &gt; build.part; mv build.part build.result</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$log</string><key>StandardErrorPath</key><string>$log</string>
+</dict></plist>
+PLIST
+echo "building…"
+: > "$log"
+launchctl bootout "gui/$UID/$label" 2>/dev/null || true
+launchctl bootstrap "gui/$UID" "$PWD/build.plist"
+for i in {1..600}; do [[ -f "$result" ]] && break; sleep 1; done
+launchctl bootout "gui/$UID/$label" 2>/dev/null || true
+if [[ "$(cat "$result" 2>/dev/null)" != 0 ]]; then
+  echo "the build failed, or didn't finish in ten minutes:" >&2; tail -20 "$log" >&2; exit 1
+fi
+app="$PWD/dd/Build/Products/Release-iphoneos/$name.app"
+codesign --verify --deep --strict "$app"
+
+"$here/ota/ota.sh" publish "$app"
+[[ "$1" == --page ]] && exit
+echo "installing…"
+if ! "$HOME/.local/bin/roamrunctl" install phone "$app" --launch; then
+  echo "couldn't install it directly. open the page above on the phone and tap install" >&2
+  exit 1
+fi
