@@ -77,11 +77,11 @@ if let c = coord {
   var done = false
   CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: c.latitude, longitude: c.longitude)) { marks, _ in
     if let m = marks?.first {
-      // most specific name, then the recognisable city, then the state (us) or country.
+      // most specific name, then the recognisable city, then the state (us only). the country is only named when nothing nearer is known.
       var place = m.locality ?? m.subAdministrativeArea ?? m.name
       // tokyo's wards come back as the "city" (Ota, Meguro); the name people know is the region
       if m.isoCountryCode == "JP", m.administrativeArea == "Tokyo" { place = "Tokyo" }
-      let region = m.isoCountryCode == "US" ? m.administrativeArea : m.country
+      let region = m.isoCountryCode == "US" ? m.administrativeArea : nil
       // a named place (airport, park, landmark) beats the district, unless it is a broad area
       // that is less specific than the district. never the street or building number.
       let tooBroad: Set<String> = ["Long Island"]
@@ -89,6 +89,7 @@ if let c = coord {
       var finer = landmark ?? m.subLocality
       if finer == place { finer = nil }
       city = [finer, place, region].compactMap { $0 }.joined(separator: ", ")
+      if city?.isEmpty ?? true { city = m.country }
       // the place's named zone gives a proper abbreviation (EST) where the exif offset only gives GMT-5
       if let named = m.timeZone, zone == nil || named.secondsFromGMT(for: taken ?? Date()) == zone!.secondsFromGMT() { zone = named }
     }

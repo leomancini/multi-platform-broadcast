@@ -38,19 +38,20 @@ enum TravelLog {
         return format.string(from: date)
     }
 
-    /// the place's name, from apple's geocoder: a landmark or district, the city, then the state (us) or country
+    /// the place's name, from apple's geocoder: a landmark or district, the city, and in the us the state.
+    /// the country is only named when nothing nearer is known
     static func place(at coordinate: CLLocationCoordinate2D) async -> (name: String, zone: TimeZone?)? {
         let marks = try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
         guard let mark = marks?.first else { return nil }
         var place = mark.locality ?? mark.subAdministrativeArea ?? mark.name
         if mark.isoCountryCode == "JP", mark.administrativeArea == "Tokyo" { place = "Tokyo" }
-        let region = mark.isoCountryCode == "US" ? mark.administrativeArea : mark.country
+        let region = mark.isoCountryCode == "US" ? mark.administrativeArea : nil
         let tooBroad: Set<String> = ["Long Island"]
         let landmark = mark.areasOfInterest?.first { !tooBroad.contains($0) }
         var finer = landmark ?? mark.subLocality
         if finer == place { finer = nil }
         let name = [finer, place, region].compactMap { $0 }.joined(separator: ", ")
-        return name.isEmpty ? nil : (name, mark.timeZone)
+        return (name.isEmpty ? mark.country : name).map { ($0, mark.timeZone) }
     }
 
     /// the temperature and sky at that place and hour, from open-meteo
