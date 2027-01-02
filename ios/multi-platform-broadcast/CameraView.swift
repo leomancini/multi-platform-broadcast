@@ -14,6 +14,11 @@ struct CameraView: View {
     @State private var notice: Notice?
     /// the frame's title, changed by tapping it and kept until it is changed again
     @AppStorage("frameTitle") private var savedTitle = ""
+    @AppStorage(TravelLog.showRegionKey) private var showRegion = false
+    /// lines over the viewfinder to frame by; never in the photo
+    @AppStorage("showGrid") private var showGrid = false
+    /// photos chosen from the library are captioned with the date, place and weather of now, not their own
+    @AppStorage("currentDetails") private var currentDetails = false
     @State private var editingTitle = false
     @State private var blink = false
     /// a photo has just been taken and the send screen is over the camera
@@ -114,13 +119,17 @@ struct CameraView: View {
             // the frame is drawn here on the phone, the same way the mac will draw the photo that
             // is sent, and the minute ticks over as it would on the photo
             TimelineView(.everyMinute) { time in
-                let live = FrameCaption(title: title, when: TravelLog.when(time.date), place: camera.place, weather: camera.weather)
+                let live = FrameCaption(title: title, when: TravelLog.when(time.date), place: TravelLog.worded(camera.place, region: camera.region, shown: showRegion), weather: camera.weather)
                 let caption = overCamera ? (drafts?.first?.caption ?? held ?? live) : live
+                // a photo taken before the words were found has them looked for again while it is got ready
+                let filling = overCamera && camera.locationAllowed && drafts?.first?.framedFile == nil
                 let room = CGSize(width: space.size.width, height: max(space.size.height - Self.controlsHeight, 0))
                 let metrics = FrameMetrics.fitting(room)
                 let showsVideo = camera.access == .allowed || camera.access == .unknown
                 VStack(spacing: 0) {
-                    TravelLogFrame(metrics: metrics, rows: caption.rows, hairline: !showsVideo, onTitleTap: {
+                    TravelLogFrame(metrics: metrics, caption: caption, hairline: !showsVideo,
+                                   placeLoading: overCamera ? filling && caption.place == nil : camera.placeLoading,
+                                   weatherLoading: overCamera ? filling && caption.weather == nil : camera.weatherLoading, onTitleTap: {
                         typedTitle = title
                         editingTitle = true
                     }) { viewfinder(metrics) }
@@ -163,6 +172,8 @@ struct CameraView: View {
         switch camera.access {
         case .allowed, .unknown:
             CameraPreview(session: camera.session, radius: metrics.radius, hairline: metrics.hairline, frozen: overCamera, camera: camera.cameraChanges, device: camera.device, onAngle: { [camera] in camera.uprightAngle = $0 }, hidden: camera.switching)
+                // gone once the photo is taken, when the picture held still stands for the photo itself
+                .overlay { if showGrid, drafts == nil { ThirdsGrid().allowsHitTesting(false) } }
                 // the shutter: the picture goes black at the instant of exposure and comes straight back,
                 // as the system camera's does
                 .overlay { Color.black.opacity(blink ? 1 : 0).allowsHitTesting(false) }
@@ -214,7 +225,7 @@ struct CameraView: View {
             Button {
                 // the send screen comes up at once, over the picture held still, and the photo joins it
                 // a moment later with the caption the camera was showing
-                let caption = FrameCaption(title: title, when: TravelLog.when(Date()), place: camera.place, weather: camera.weather)
+                let caption = FrameCaption(title: title, when: TravelLog.when(Date()), place: TravelLog.worded(camera.place, region: camera.region, shown: showRegion), weather: camera.weather)
                 held = caption
                 overCamera = true
                 drafts = []
@@ -238,15 +249,37 @@ struct CameraView: View {
 
             Spacer()
 
-            Button { camera.flip() } label: {
-                Image(systemName: "arrow.triangle.2.circlepath")
+            Menu {
+                Section("Camera") {
+                    // switches, which a menu shows with a checkmark: a picker here hides the section's title
+                    ForEach(camera.choices) { choice in
+                        Toggle(choice.name, isOn: Binding(get: { choice.device == camera.device }, set: { _ in camera.select(choice.device) }))
+                    }
+                    .disabled(camera.access != .allowed)
+                }
+                Section("Frame Options") {
+                    Button("Edit Label") {
+                        typedTitle = title
+                        editingTitle = true
+                    }
+                    Toggle("Show State or Country", isOn: $showRegion)
+                    Toggle("Show Grid", isOn: $showGrid)
+                    Picker("Library Photos Use", selection: $currentDetails) {
+                        Text("Photo's Date and Place").tag(false)
+                        Text("Current Date and Place").tag(true)
+                    }
+                    .pickerStyle(.menu)
+                }
+            } label: {
+                Image(systemName: "ellipsis")
                     .font(.title3)
                     .frame(width: 54, height: 54)
                     .background(.white.opacity(0.14), in: Circle())
             }
+            .menuStyle(.button)
             .buttonStyle(PressStyle())
-            .disabled(camera.access != .allowed)
-            .accessibilityLabel("Switch camera")
+            .menuOrder(.fixed)
+            .accessibilityLabel("Options")
         }
     }
 
@@ -258,17 +291,23 @@ struct CameraView: View {
 
     private func load(_ items: [PhotosPickerItem]) async {
         loading = true
+        let current = currentDetails
+        if current {
+            // the place and weather of now may still be on their way: wait for them, but not for long
+            for _ in 0..<80 where camera.placeLoading || camera.weatherLoading { try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        let now = FrameCaption(title: title, when: TravelLog.when(Date()), place: TravelLog.worded(camera.place, region: camera.region, shown: showRegion), weather: camera.weather)
         var loaded: [DraftPhoto] = []
         for item in items {
             guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else { continue }
             let plain = await image.byPreparingThumbnail(ofSize: CGSize(width: 1200, height: 1200)) ?? image
-            let caption = await TravelLog.caption(of: data)
+            let caption = current ? now : await TravelLog.caption(of: data)
             let ext = item.supportedContentTypes.compactMap(\.preferredFilenameExtension).first?.lowercased() ?? ""
             if Self.allowedExtensions.contains(ext) {
                 // send the original file untouched
-                loaded.append(DraftPhoto(plain: plain, caption: caption, payload: OutgoingImage(ext: ext, data: data.base64EncodedString()), fromCamera: false))
+                loaded.append(DraftPhoto(plain: plain, caption: caption, payload: OutgoingImage(ext: ext, data: data.base64EncodedString()), fromCamera: false, ownDetails: !current))
             } else if let jpeg = image.jpegData(compressionQuality: 0.92) {
-                loaded.append(DraftPhoto(plain: plain, caption: caption, payload: OutgoingImage(ext: "jpg", data: jpeg.base64EncodedString()), fromCamera: false))
+                loaded.append(DraftPhoto(plain: plain, caption: caption, payload: OutgoingImage(ext: "jpg", data: jpeg.base64EncodedString()), fromCamera: false, ownDetails: !current))
             }
         }
         loading = false
@@ -289,6 +328,23 @@ struct CameraView: View {
         }
     }
 
+}
+
+/// two lines each way, cutting the picture into thirds
+private struct ThirdsGrid: View {
+    var body: some View {
+        GeometryReader { space in
+            Path { path in
+                for third in [1.0 / 3, 2.0 / 3] {
+                    path.move(to: CGPoint(x: space.size.width * third, y: 0))
+                    path.addLine(to: CGPoint(x: space.size.width * third, y: space.size.height))
+                    path.move(to: CGPoint(x: 0, y: space.size.height * third))
+                    path.addLine(to: CGPoint(x: space.size.width, y: space.size.height * third))
+                }
+            }
+            .stroke(.white.opacity(0.4), lineWidth: 0.7)
+        }
+    }
 }
 
 /// the shutter: a white ring around a white disc. while it is pressed the disc shrinks inside

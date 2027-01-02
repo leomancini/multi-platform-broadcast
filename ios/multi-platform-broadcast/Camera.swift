@@ -9,7 +9,16 @@ import SwiftUI
 final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, CLLocationManagerDelegate {
     enum Access { case unknown, allowed, denied, unavailable }
 
+    /// one of the phone's cameras, named as the menu lists it
+    struct Choice: Identifiable {
+        let device: AVCaptureDevice
+        let name: String
+        var id: String { device.uniqueID }
+    }
+
     let session = AVCaptureSession()
+    /// the back cameras, widest first, then the front one
+    let choices = CameraModel.allCameras()
     @Published var access: Access = .unknown
     @Published var capturing = false
     /// goes up by one at the instant each photo is exposed, for the viewfinder's shutter blink
@@ -24,7 +33,16 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
     var uprightAngle: CGFloat = CameraModel.portrait
     /// where the phone is and the weather there, worded as the travel log frame words them
     @Published var place: String?
+    /// the state (us) or country it is in, shown after it if the setting asks for it
+    @Published var region: String?
     @Published var weather: String?
+    /// the first look for each is still going on, so the frame shows that it is coming. over once
+    /// it has been looked for, found or not, and never on when the app may not know where it is
+    @Published private var placeLooked = false
+    @Published private var weatherLooked = false
+    @Published private(set) var locationAllowed = false
+    var placeLoading: Bool { locationAllowed && place == nil && !placeLooked }
+    var weatherLoading: Bool { locationAllowed && weather == nil && !weatherLooked }
 
     private let queue = DispatchQueue(label: "gd.leo.multi-platform-broadcast.camera")
     private let output = AVCapturePhotoOutput()
@@ -88,35 +106,51 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
             // the photo is the frame from the moment the shutter was pressed, not one a beat later
             if output.isZeroShutterLagSupported { output.isZeroShutterLagEnabled = true }
         }
-        use(position)
+        use(Self.wide(position))
         session.commitConfiguration()
         let device = input?.device
         DispatchQueue.main.async { self.device = device }
     }
 
-    /// swaps the session's input to the camera on that side; keeps the old one if that fails
-    private func use(_ position: AVCaptureDevice.Position) {
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position),
-              let next = try? AVCaptureDeviceInput(device: device) else { return }
+    private static func wide(_ position: AVCaptureDevice.Position) -> AVCaptureDevice? {
+        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
+    }
+
+    private static func allCameras() -> [Choice] {
+        let kinds: [(AVCaptureDevice.DeviceType, AVCaptureDevice.Position, String)] = [
+            (.builtInUltraWideCamera, .back, "Ultra Wide"),
+            (.builtInWideAngleCamera, .back, "Main"),
+            (.builtInTelephotoCamera, .back, "Telephoto"),
+            (.builtInWideAngleCamera, .front, "Front"),
+        ]
+        return kinds.compactMap { type, position, name in
+            AVCaptureDevice.default(type, for: .video, position: position).map { Choice(device: $0, name: name) }
+        }
+    }
+
+    /// swaps the session's input to that camera; keeps the old one if that fails
+    private func use(_ device: AVCaptureDevice?) {
+        guard let device, let next = try? AVCaptureDeviceInput(device: device) else { return }
         let previous = input
         if let previous { session.removeInput(previous) }
         if session.canAddInput(next) {
             session.addInput(next)
             input = next
-            self.position = position
+            position = device.position
         } else if let previous {
             session.addInput(previous)
         }
     }
 
-    func flip() {
+    func select(_ next: AVCaptureDevice) {
+        guard next != device else { return }
         // the picture fades out first and comes back once the other camera's is the right way up,
         // so the moment in between, when it arrives turned and jumps, isn't seen
         guard !switching else { return }
         switching = true
         queue.asyncAfter(deadline: .now() + 0.08) {
             self.session.beginConfiguration()
-            self.use(self.position == .back ? .front : .back)
+            self.use(next)
             self.session.commitConfiguration()
             // a new camera means new connections, which start out with their own idea of which way is up
             if let connection = self.output.connection(with: .video), connection.isVideoRotationAngleSupported(Self.portrait) {
@@ -218,11 +252,16 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
         lookingUp = true
         Task { @MainActor in
             if moved {
-                if let found = await TravelLog.place(at: here.coordinate) { self.place = found.name }
+                if let found = await TravelLog.place(at: here.coordinate) {
+                    self.place = found.name
+                    self.region = found.region
+                }
                 self.placedAt = here
+                self.placeLooked = true
             }
             if let now = await TravelLog.weather(at: here.coordinate, on: Date()) { self.weather = now }
             self.weatherAt = Date()
+            self.weatherLooked = true
             self.lookingUp = false
         }
     }
@@ -231,7 +270,15 @@ final class CameraModel: NSObject, ObservableObject, AVCapturePhotoCaptureDelega
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         let status = manager.authorizationStatus
-        if status == .authorizedWhenInUse || status == .authorizedAlways { manager.startUpdatingLocation() }
+        locationAllowed = status == .authorizedWhenInUse || status == .authorizedAlways
+        guard locationAllowed else { return }
+        manager.startUpdatingLocation()
+        // where the phone can't tell where it is, the frame stops saying the words are coming
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+            guard self.location == nil else { return }
+            self.placeLooked = true
+            self.weatherLooked = true
+        }
     }
 }
 

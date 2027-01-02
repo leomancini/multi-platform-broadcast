@@ -37,9 +37,18 @@ enum TravelLog {
         return format.string(from: date)
     }
 
+    /// the setting in the camera screen's menu: whether the place ends with its state (us) or country
+    static let showRegionKey = "showRegion"
+
+    /// the place as the frame words it, with its state or country only if the setting asks for it
+    static func worded(_ place: String?, region: String?, shown: Bool = UserDefaults.standard.bool(forKey: showRegionKey)) -> String? {
+        guard let place, let region, shown else { return place }
+        return place + ", " + region
+    }
+
     /// the place's name, from apple's geocoder: a landmark or district, then the city. the state (us)
-    /// or country is left off, unless there is nothing else to say
-    static func place(at coordinate: CLLocationCoordinate2D) async -> (name: String, zone: TimeZone?)? {
+    /// or country comes separately, unless there is nothing else to say and it is the name
+    static func place(at coordinate: CLLocationCoordinate2D) async -> (name: String, region: String?, zone: TimeZone?)? {
         let marks = try? await CLGeocoder().reverseGeocodeLocation(CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude))
         guard let mark = marks?.first else { return nil }
         var place = mark.locality ?? mark.subAdministrativeArea ?? mark.name
@@ -50,7 +59,7 @@ enum TravelLog {
         var finer = landmark ?? mark.subLocality
         if finer == place { finer = nil }
         let name = [finer, place].compactMap { $0 }.joined(separator: ", ")
-        return name.isEmpty ? region.map { ($0, mark.timeZone) } : (name, mark.timeZone)
+        return name.isEmpty ? region.map { ($0, nil, mark.timeZone) } : (name, region, mark.timeZone)
     }
 
     /// the temperature and sky at that place and hour, from open-meteo
@@ -131,7 +140,7 @@ enum TravelLog {
             let at = taken
             async let sky: String? = at == nil ? nil : weather(at: coordinate, on: at!)
             if let found = await found {
-                caption.place = found.name
+                caption.place = worded(found.name, region: found.region)
                 if zone == nil { zone = found.zone }
             }
             caption.weather = await sky
@@ -189,15 +198,20 @@ struct FrameMetrics {
 /// the travel log frame around anything: the live camera, or a photo
 struct TravelLogFrame<Photo: View>: View {
     let metrics: FrameMetrics
-    let rows: [[String]]
+    let caption: FrameCaption
     /// false when the photo draws the hairline itself (the live camera does)
     var hairline = true
+    /// the place or the weather is still being looked for: a soft bar pulses where it will be.
+    /// only for the screen: the picture that is sent is drawn without these
+    var placeLoading = false
+    var weatherLoading = false
     /// given on the camera screen, where tapping the title edits it
     var onTitleTap: (() -> Void)? = nil
     @ViewBuilder var photo: () -> Photo
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: metrics.radius)
+        let rows = caption.rows
         VStack(spacing: 0) {
             line(rows[0], titled: true).frame(height: metrics.topBand)
             photo()
@@ -205,7 +219,9 @@ struct TravelLogFrame<Photo: View>: View {
                 .clipShape(shape)
                 // a hairline of white just inside the photo's edge, lightening what is under it
                 .overlay { if hairline { shape.strokeBorder(.white.opacity(FrameMetrics.hairlineStrength), lineWidth: metrics.hairline).blendMode(.overlay) } }
-            if rows.count > 1 {
+            if placeLoading || weatherLoading {
+                comingLine.frame(height: metrics.bottomBand)
+            } else if rows.count > 1 {
                 line(rows[1], titled: false).frame(height: metrics.bottomBand)
             } else {
                 Color.clear.frame(height: metrics.bottomBand)
@@ -215,6 +231,35 @@ struct TravelLogFrame<Photo: View>: View {
         .background(.black)
     }
 
+    /// the line under the photo while some of it is still coming: the place at the left and the
+    /// weather at the right, each as its words if they are known and a bar if not
+    private var comingLine: some View {
+        HStack(spacing: 0) {
+            if let place = caption.place { words(place) } else if placeLoading { bar(12).accessibilityLabel("Finding the place") }
+            Spacer(minLength: metrics.size * 1.2)
+            if let weather = caption.weather { words(weather).fixedSize().layoutPriority(1) } else if weatherLoading { bar(8).accessibilityLabel("Finding the weather") }
+        }
+        .padding(.horizontal, metrics.pad + metrics.inset)
+    }
+
+    /// a bar about that many letters long, fading up and down
+    private func bar(_ letters: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: metrics.size * 0.25)
+            .fill(.white)
+            .frame(width: metrics.size * 0.64 * letters, height: metrics.size * 0.85)
+            .phaseAnimator([0.24, 0.1]) { bar, strength in bar.opacity(strength) } animation: { _ in .easeInOut(duration: 0.8) }
+    }
+
+    /// words as the frame letters them
+    private func words(_ item: String, bright: Bool = false) -> some View {
+        Text(item.uppercased())
+            .font(.system(size: metrics.size, weight: .medium, design: .monospaced))
+            .kerning(metrics.size * 0.04)
+            .foregroundStyle(Color(white: bright ? 1 : 0.62))
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
     /// one line, spread edge to edge: the first item flush with the photo's left side, the last with its right.
     /// when the words are too long for the line, the first item (the title, or the place) is cut
     /// short with an ellipsis; the others are always shown whole, a gap away from it
@@ -222,12 +267,7 @@ struct TravelLogFrame<Photo: View>: View {
         HStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 if index > 0 { Spacer(minLength: metrics.size * 1.2) }
-                let text = Text(item.uppercased())
-                    .font(.system(size: metrics.size, weight: .medium, design: .monospaced))
-                    .kerning(metrics.size * 0.04)
-                    .foregroundStyle(Color(white: titled && index == 0 ? 1 : 0.62))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                let text = words(item, bright: titled && index == 0)
                     .fixedSize(horizontal: index > 0, vertical: true)
                     .layoutPriority(index > 0 ? 1 : 0)
                 if titled, index == 0, let onTitleTap {

@@ -8,6 +8,7 @@ struct DraftPhoto: Identifiable {
     var caption: FrameCaption     // the frame's words
     let payload: OutgoingImage    // the file as taken
     let fromCamera: Bool          // taken just now, so not in the photo library yet
+    var ownDetails = true         // captioned from its own date and location, so gaps are filled from those
     var framedFile: Data?         // the framed photo that is sent: a jpeg drawn here on the phone
     var staged: String?           // the mac's id for it, once uploaded
 }
@@ -216,8 +217,7 @@ struct ShareView: View {
     }
 
     private func preview(_ photo: DraftPhoto, in room: CGSize) -> some View {
-        let rows = photo.caption.rows
-        return TravelLogFrame(metrics: .fitting(room), rows: rows, onTitleTap: { if !sending { onEditLabel() } }) {
+        TravelLogFrame(metrics: .fitting(room), caption: photo.caption, onTitleTap: { if !sending { onEditLabel() } }) {
             Image(uiImage: photo.plain).resizable().scaledToFill()
         }
     }
@@ -227,7 +227,7 @@ struct ShareView: View {
     private func prepare() async {
         for photo in photos where photo.framedFile == nil {
             var draft = photo
-            if draft.caption.place == nil || draft.caption.weather == nil, let original = Data(base64Encoded: photo.payload.data) {
+            if draft.ownDetails, draft.caption.place == nil || draft.caption.weather == nil, let original = Data(base64Encoded: photo.payload.data) {
                 let found = await TravelLog.caption(of: original)
                 draft.caption.place = draft.caption.place ?? found.place
                 draft.caption.weather = draft.caption.weather ?? found.weather
@@ -333,7 +333,7 @@ struct ShareView: View {
         let scale: CGFloat = 4
         let full = photo.fromCamera ? photo.plain : (Data(base64Encoded: photo.payload.data).flatMap(UIImage.init(data:)) ?? photo.plain)
         let middle = Self.middle(of: full, pixels: CGSize(width: (metrics.photoWidth * scale).rounded(), height: (metrics.photoHeight * scale).rounded()))
-        let renderer = ImageRenderer(content: TravelLogFrame(metrics: metrics, rows: rows) {
+        let renderer = ImageRenderer(content: TravelLogFrame(metrics: metrics, caption: photo.caption) {
             Image(uiImage: middle).resizable().scaledToFill()
         })
         renderer.scale = scale
